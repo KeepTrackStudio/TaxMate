@@ -1,0 +1,21 @@
+# 의존성 / 빌드 산출물
+node_modules
+.next
+out
+build
+dist
+*.tsbuildinfo
+next-env.d.ts
+
+# 환경변수 (애드센스 클라이언트 ID 등)
+.env
+.env.local
+.env*.local
+.vercel
+
+# 로그 / 임시 파일
+npm-debug.log*
+yarn-error.log*
+*.log
+.DS_Store
+.preview-*.png

@@ -1,0 +1,30 @@
+{
+  "name": "taxmate",
+  "version": "0.1.0",
+  "private": true,
+  "description": "TaxMate — 홈택스 매입매출 자료를 브라우저에서 바로 정리하는 부가세 정리기 (KeepTrackStudio)",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx tests/verify.ts",
+    "samples": "tsx scripts/make-samples.ts"
+  },
+  "dependencies": {
+    "@vercel/analytics": "^2.0.1",
+    "next": "15.5.29",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.1.13",
+    "@types/node": "22.15.3",
+    "@types/react": "19.1.8",
+    "@types/react-dom": "19.1.6",
+    "tailwindcss": "4.1.13",
+    "tsx": "4.20.3",
+    "typescript": "5.9.2"
+  }
+}

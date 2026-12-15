@@ -1,0 +1,673 @@
+/**
+ * TaxMate 검증 스크립트
+ *
+ * 실행: npm test   (tsx tests/verify.ts)
+ *
+ * 1) 열 이름 자동 인식 (홈택스 자료마다 다른 이름, 위에 붙은 제목 줄)
+ * 2) 값 정리 (날짜·금액·사업자등록번호)
+ * 3) 샘플 파일 파싱 (xlsx / csv, 매입 / 매출 / 카드)
+ * 4) 공제·불공제 분류 규칙과 사용자 토글
+ * 5) 부가세 합산 (매출세액·공제·불공제·검토·납부/환급)
+ * 6) xlsx / csv 왕복 내보내기
+ * 7) 중복 거래 표시, 신고 기간 표시
+ * 8) 소스에 한자·일본어 문자가 없는지
+ */
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
+import * as XLSX from "xlsx";
+
+import { classify, effectiveStatus, flagDuplicates } from "../src/lib/classify";
+import {
+  buildWorkbook,
+  EXPORT_COLUMNS,
+  ledgerToAoa,
+  ledgerToCsv,
+  ledgerToCsvBody,
+  quoteCsvCell,
+  safeFileName,
+  summaryToAoa,
+  workbookToArrayBuffer,
+} from "../src/lib/export-ledger";
+import {
+  completeBizNo,
+  detectColumnMap,
+  detectHeaderRow,
+  detectSide,
+  formatBizNo,
+  isValidBizNo,
+  normalizeBizNo,
+  parseAmount,
+  parseDate,
+  parseTable,
+} from "../src/lib/normalize";
+import { analyzeFile, guessSide, mergeAnalyses, reanalyze } from "../src/lib/pipeline";
+import { readTablesFromArrayBuffer, readTablesFromText } from "../src/lib/read-file";
+import { SAMPLE_FILES } from "../src/lib/sample";
+import { periodFromRows, summarize } from "../src/lib/summary";
+import type { LedgerRow } from "../src/lib/types";
+
+/* ---------------------------------------------------------------- */
+/* 아주 작은 테스트 도구                                              */
+/* ---------------------------------------------------------------- */
+
+let passed = 0;
+const failures: string[] = [];
+let group = "";
+
+function section(name: string): void {
+  group = name;
+  console.log(`\n■ ${name}`);
+}
+
+function check(name: string, run: () => void): void {
+  try {
+    run();
+    passed += 1;
+    console.log(`  ✓ ${name}`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    failures.push(`[${group}] ${name}\n    ${message.replace(/\n/g, "\n    ")}`);
+    console.log(`  ✗ ${name}`);
+    console.log(`    ${message.split("\n")[0]}`);
+  }
+}
+
+const won = (value: number) => value.toLocaleString("ko-KR");
+
+/* ---------------------------------------------------------------- */
+/* 1. 열 이름 자동 인식                                              */
+/* ---------------------------------------------------------------- */
+
+section("1. 열 이름 자동 인식");
+
+check("전자세금계산서 머리글을 모두 찾는다", () => {
+  const map = detectColumnMap(["작성일자", "상호", "사업자등록번호", "품목", "공급가액", "세액", "합계"]);
+  assert.equal(map.date, 0);
+  assert.equal(map.vendor, 1);
+  assert.equal(map.bizNo, 2);
+  assert.equal(map.item, 3);
+  assert.equal(map.supply, 4);
+  assert.equal(map.tax, 5);
+  assert.equal(map.total, 6);
+});
+
+check("카드 사용내역의 다른 이름(승인일자·가맹점명·사용내역·부가세)을 알아본다", () => {
+  const map = detectColumnMap(["승인일자", "가맹점명", "사업자등록번호", "사용내역", "공급가액", "부가세", "합계"]);
+  assert.equal(map.date, 0);
+  assert.equal(map.vendor, 1);
+  assert.equal(map.item, 3);
+  assert.equal(map.tax, 5);
+});
+
+check("공백·괄호가 섞인 머리글도 같은 열로 본다", () => {
+  const map = detectColumnMap([" 거래 일자 ", "공급자(상호)", "사업자등록번호(공급자)", "공급가액(원)", "세액"]);
+  assert.equal(map.date, 0);
+  assert.equal(map.vendor, 1);
+  assert.equal(map.bizNo, 2);
+  assert.equal(map.supply, 3);
+  assert.equal(map.tax, 4);
+});
+
+check("위에 제목 줄이 있어도 머리글 줄을 찾아낸다", () => {
+  const rows = [
+    ["전자세금계산서 매입 세금계산서 목록"],
+    ["조회기간 : 2026-07-01 ~ 2026-09-30"],
+    [],
+    ["작성일자", "상호", "공급가액", "세액"],
+    ["2026-07-03", "한빛", 1000, 100],
+  ];
+  assert.equal(detectHeaderRow(rows), 3);
+});
+
+check("머리글이 없으면 첫 줄을 머리글로 본다", () => {
+  assert.equal(detectHeaderRow([["가", "나"], ["다", "라"]]), 0);
+});
+
+check("파일 이름으로 매입/매출을 구분한다", () => {
+  assert.equal(guessSide("전자세금계산서_매입_2026.xlsx"), "purchase");
+  assert.equal(guessSide("매출세금계산서_3분기.csv"), "sales");
+  assert.equal(detectSide("매입"), "purchase");
+  assert.equal(detectSide("매출"), "sales");
+  assert.equal(detectSide("기타"), null);
+});
+
+/* ---------------------------------------------------------------- */
+/* 2. 값 정리                                                        */
+/* ---------------------------------------------------------------- */
+
+section("2. 값 정리 (날짜·금액·사업자번호)");
+
+check("금액: 쉼표·원·공백·괄호 음수를 처리한다", () => {
+  assert.equal(parseAmount("1,234,000"), 1234000);
+  assert.equal(parseAmount(" 12,000 원 "), 12000);
+  assert.equal(parseAmount(45000), 45000);
+  assert.equal(parseAmount("(12,000)"), -12000);
+  assert.equal(parseAmount("-3,000"), -3000);
+  assert.equal(parseAmount(""), null);
+  assert.equal(parseAmount("금액없음"), null);
+  assert.equal(parseAmount("1,200,000.4"), 1200000);
+});
+
+check("날짜: 여러 표기를 YYYY-MM-DD 로 바꾼다", () => {
+  assert.equal(parseDate("2026-07-03"), "2026-07-03");
+  assert.equal(parseDate("2026.7.3"), "2026-07-03");
+  assert.equal(parseDate("2026/07/03 10:22:11"), "2026-07-03");
+  assert.equal(parseDate("2026년 7월 3일"), "2026-07-03");
+  assert.equal(parseDate("20260703"), "2026-07-03");
+  assert.equal(parseDate(20260703), "2026-07-03");
+  assert.equal(parseDate("26.07.03"), "2026-07-03");
+  assert.equal(parseDate(new Date(2026, 6, 3)), "2026-07-03");
+  assert.equal(parseDate(46206), "2026-07-03"); // 엑셀 일련번호
+  assert.equal(parseDate("2026-13-03"), null);
+  assert.equal(parseDate("메모"), null);
+});
+
+check("사업자등록번호: 숫자만 남기고 검증값을 확인한다", () => {
+  const valid = completeBizNo("120451234");
+  assert.equal(normalizeBizNo("120-45-12345"), "1204512345");
+  assert.equal(formatBizNo(valid), `${valid.slice(0, 3)}-${valid.slice(3, 5)}-${valid.slice(5)}`);
+  assert.equal(isValidBizNo(valid), true);
+  assert.equal(isValidBizNo(`${valid.slice(0, 9)}${(Number(valid[9]) + 1) % 10}`), false);
+  assert.equal(isValidBizNo("120451234"), false);
+  assert.equal(isValidBizNo(""), false);
+});
+
+/* ---------------------------------------------------------------- */
+/* 3. 샘플 파일 파싱                                                 */
+/* ---------------------------------------------------------------- */
+
+section("3. 샘플 파일 파싱 (xlsx · csv)");
+
+const invoiceTable = analyzeFile(SAMPLE_FILES[0].fileName, [
+  { name: SAMPLE_FILES[0].sheet, rows: SAMPLE_FILES[0].rows },
+  { name: "빈시트", rows: [] },
+]);
+
+check("매입 세금계산서: 제목 줄을 건너뛰고 9건을 읽는다", () => {
+  assert.equal(invoiceTable.failed, false);
+  assert.equal(invoiceTable.rows.length, 9);
+  assert.equal(invoiceTable.headerRowNumber, 4);
+  assert.equal(invoiceTable.sheetName, "전자세금계산서");
+  assert.match(invoiceTable.detected, /거래일자/);
+});
+
+check("매입 세금계산서: 첫 거래의 값이 정확하다", () => {
+  const row = invoiceTable.rows[0];
+  assert.equal(row.date, "2026-07-03");
+  assert.equal(row.vendor, "(주)한빛문구");
+  assert.equal(row.item, "사무용품(복사용지 A4)");
+  assert.equal(row.supply, 120000);
+  assert.equal(row.tax, 12000);
+  assert.equal(row.total, 132000);
+  assert.equal(row.side, "purchase");
+  assert.equal(row.evidence, "invoice");
+  assert.equal(row.taxKind, "taxable");
+});
+
+check("매입 세금계산서: 쉼표가 들어간 금액 문자열도 숫자로 읽는다", () => {
+  const row = invoiceTable.rows.find((item) => item.vendor === "(주)대성전자")!;
+  assert.equal(row.supply, 1500000);
+  assert.equal(row.tax, 150000);
+  assert.equal(row.total, 1650000);
+});
+
+const cardTable = analyzeFile(SAMPLE_FILES[1].fileName, [
+  { name: SAMPLE_FILES[1].sheet, rows: SAMPLE_FILES[1].rows },
+]);
+
+check("카드 사용내역: 머리글부터 시작하는 표를 6건 읽는다", () => {
+  assert.equal(cardTable.rows.length, 6);
+  assert.equal(cardTable.headerRowNumber, 1);
+  assert.equal(cardTable.rows[0].vendor, "스타벅스 강남2호점");
+  assert.equal(cardTable.rows[0].evidence, "card"); // 증빙 열이 없어 파일 이름(카드)으로 채운다
+});
+
+check("카드 사용내역: 면세 건은 세액 0으로 정리된다", () => {
+  const taxi = cardTable.rows.find((row) => row.vendor === "개인택시")!;
+  assert.equal(taxi.taxKind, "exempt");
+  assert.equal(taxi.tax, 0);
+  assert.equal(taxi.total, 24000);
+});
+
+const salesCsvText = ledgerToCsvBody([]); // 자리만 채우고 아래에서 실제 CSV 를 만든다
+void salesCsvText;
+
+const salesRawCsv = (() => {
+  const rows = SAMPLE_FILES[2].rows;
+  return rows.map((row) => row.map((cell) => quoteCsvCell(cell as string | number)).join(",")).join("\r\n");
+})();
+const salesTables = readTablesFromText(SAMPLE_FILES[2].fileName, salesRawCsv);
+const salesTable = analyzeFile(SAMPLE_FILES[2].fileName, salesTables);
+
+check("CSV 매출: 6건을 읽고 모두 매출로 본다", () => {
+  assert.equal(salesTable.rows.length, 6);
+  assert.ok(salesTable.rows.every((row) => row.side === "sales"));
+  assert.equal(salesTable.rows[0].vendor, "(주)가온테크");
+  assert.equal(salesTable.rows[0].supply, 3000000);
+});
+
+check("CSV 매출: 영세율 건은 세액 0, 구분은 영세율", () => {
+  const zero = salesTable.rows.find((row) => row.vendor === "ABC Global Inc.")!;
+  assert.equal(zero.taxKind, "zero");
+  assert.equal(zero.tax, 0);
+  assert.equal(zero.supply, 2000000);
+});
+
+check("여러 파일을 합치면 21건이 된다", () => {
+  const merged = mergeAnalyses([invoiceTable, cardTable, salesTable]);
+  assert.equal(merged.length, 21);
+});
+
+/* ---------------------------------------------------------------- */
+/* 4. 공제 / 불공제 분류                                             */
+/* ---------------------------------------------------------------- */
+
+section("4. 공제 / 불공제 분류");
+
+const merged = mergeAnalyses([invoiceTable, cardTable, salesTable]);
+const byVendor = (vendor: string): LedgerRow => {
+  const row = merged.find((item) => item.vendor.includes(vendor));
+  assert.ok(row, `${vendor} 거래를 찾지 못했습니다`);
+  return row!;
+};
+
+check("골프 연습장은 접대비로 보아 불공제", () => {
+  const row = byVendor("골프존");
+  assert.equal(row.auto.status, "no");
+  assert.equal(row.auto.code, "entertainment");
+  assert.match(row.auto.reason, /접대비/);
+  assert.equal(row.auto.keyword, "골프");
+});
+
+check("렌터카 승용차 임차료는 불공제", () => {
+  const row = byVendor("롯데렌터카");
+  assert.equal(row.auto.status, "no");
+  assert.equal(row.auto.code, "vehicle");
+});
+
+check("주유소 유류비는 검토 필요", () => {
+  const row = byVendor("GS칼텍스");
+  assert.equal(row.auto.status, "check");
+  assert.equal(row.auto.code, "fuel");
+});
+
+check("커피·생필품은 개인적 사용 의심으로 검토 필요", () => {
+  assert.equal(byVendor("스타벅스").auto.status, "check");
+  assert.equal(byVendor("이마트").auto.status, "check");
+  assert.equal(byVendor("이마트").auto.code, "personal");
+});
+
+check("노래방은 접대비로 보아 불공제", () => {
+  const row = byVendor("서울노래방");
+  assert.equal(row.auto.status, "no");
+  assert.equal(row.auto.code, "entertainment");
+});
+
+check("택시(면세)는 공제 대상 아님", () => {
+  const row = byVendor("개인택시");
+  assert.equal(row.auto.status, "na");
+  assert.equal(row.auto.code, "no-tax");
+});
+
+check("출장 항공권은 검토 필요", () => {
+  const row = byVendor("하늘여행사");
+  assert.equal(row.auto.status, "check");
+  assert.equal(row.auto.code, "personal");
+});
+
+check("일반 사무용품·호스팅은 공제 대상", () => {
+  assert.equal(byVendor("한빛문구").auto.status, "ok");
+  assert.equal(byVendor("클라우드링크").auto.status, "ok");
+});
+
+check("매출 건은 공제 판정 대상이 아니다", () => {
+  const row = byVendor("가온테크");
+  assert.equal(row.auto.status, "na");
+  assert.equal(row.auto.label, "매출 · 과세");
+});
+
+check("영세율 매출은 매출 · 영세율로 표시된다", () => {
+  assert.equal(byVendor("ABC Global").auto.label, "매출 · 영세율");
+});
+
+check("적격증빙이 아닌 매입은 검토 필요", () => {
+  const result = classify({
+    side: "purchase",
+    taxKind: "taxable",
+    evidence: "other",
+    item: "사무용 소모품",
+    vendor: "동네문구점",
+    tax: 1000,
+    supply: 10000,
+    bizNo: completeBizNo("123456789"),
+    date: "2026-08-01",
+  });
+  assert.equal(result.status, "check");
+  assert.equal(result.code, "evidence");
+});
+
+check("사업자등록번호가 틀리면 경고를 붙인다", () => {
+  const result = classify({
+    side: "purchase",
+    taxKind: "taxable",
+    evidence: "invoice",
+    item: "노트북",
+    vendor: "테크몰",
+    tax: 10000,
+    supply: 100000,
+    bizNo: "1234567890",
+    date: "2026-08-01",
+  });
+  assert.equal(result.status, "ok");
+  assert.match(result.warning ?? "", /사업자등록번호/);
+});
+
+check("사용자가 바꾼 판정이 자동 판정을 이긴다", () => {
+  const row = byVendor("GS칼텍스");
+  assert.equal(effectiveStatus(row), "check");
+  assert.equal(effectiveStatus({ ...row, override: "ok" }), "ok");
+  assert.equal(effectiveStatus({ ...row, override: "no" }), "no");
+});
+
+/* ---------------------------------------------------------------- */
+/* 5. 부가세 합산                                                    */
+/* ---------------------------------------------------------------- */
+
+section("5. 부가세 합산");
+
+const summary = summarize(merged);
+
+check("매출: 과세 공급가액과 매출세액", () => {
+  assert.equal(won(summary.salesSupply), won(7200000));
+  assert.equal(won(summary.salesTax), won(720000));
+  assert.equal(summary.salesCount, 6);
+});
+
+check("영세율 매출은 따로 잡힌다", () => {
+  assert.equal(won(summary.salesZeroSupply), won(2000000));
+  assert.equal(summary.salesZeroCount, 1);
+});
+
+check("매입: 공급가액 합계와 매입세액 합계", () => {
+  assert.equal(won(summary.purchaseSupply), won(4621000));
+  assert.equal(won(summary.purchaseTax), won(459700));
+  assert.equal(summary.purchaseCount, 15);
+});
+
+check("공제 / 불공제 / 검토 필요 세액이 나뉜다", () => {
+  assert.equal(won(summary.deductibleTax), won(261000), `공제 ${won(summary.deductibleTax)}`);
+  assert.equal(won(summary.nonDeductibleTax), won(132000), `불공제 ${won(summary.nonDeductibleTax)}`);
+  assert.equal(won(summary.reviewTax), won(66700), `검토 ${won(summary.reviewTax)}`);
+  assert.equal(summary.reviewCount, 5);
+  assert.equal(summary.noTaxCount, 1);
+});
+
+check("세액이 공급가액의 10%와 어긋나는 건은 0건", () => {
+  assert.equal(summary.taxMismatchCount, 0);
+});
+
+check("예상 납부세액 = 매출세액 - 공제 매입세액", () => {
+  assert.equal(won(summary.expectedTax), won(459000));
+  assert.equal(summary.expectedTax, summary.salesTax - summary.deductibleTax);
+});
+
+check("검토 항목을 모두 공제하면 예상 세액이 그만큼 줄어든다", () => {
+  assert.equal(won(summary.expectedTaxIfReviewDeducted), won(392300));
+});
+
+check("검토 항목을 공제로 바꾸면 실제 합산이 바뀐다", () => {
+  const flipped = merged.map((row) =>
+    row.auto.code === "fuel" ? { ...row, override: "ok" as const } : row,
+  );
+  const next = summarize(flipped);
+  assert.equal(won(next.deductibleTax), won(269000));
+  assert.equal(won(next.expectedTax), won(451000));
+  assert.equal(won(next.reviewTax), won(58700));
+});
+
+check("매입만 있으면 환급으로 계산된다", () => {
+  const refund = summarize(merged.filter((row) => row.side === "purchase"));
+  assert.ok(refund.expectedTax < 0);
+  assert.equal(won(refund.expectedTax), won(-261000));
+});
+
+/* ---------------------------------------------------------------- */
+/* 6. 내보내기                                                       */
+/* ---------------------------------------------------------------- */
+
+section("6. 내보내기 (xlsx · csv)");
+
+check("매입매출장 머리글은 16개 열", () => {
+  const aoa = ledgerToAoa(merged);
+  assert.equal(aoa[0].length, EXPORT_COLUMNS.length);
+  assert.equal(aoa[0][1], "거래일자");
+  assert.equal(aoa[0][6], "공급가액");
+  assert.equal(aoa.length, merged.length + 1);
+});
+
+check("공제여부 열은 공제/불공제/검토 필요/해당 없음으로 적힌다", () => {
+  const aoa = ledgerToAoa(merged);
+  const index = EXPORT_COLUMNS.findIndex((column) => column.key === "status");
+  const values = new Set(aoa.slice(1).map((line) => line[index]));
+  assert.deepEqual(
+    [...values].sort(),
+    ["공제", "검토 필요", "불공제", "해당 없음"].sort(),
+  );
+});
+
+check("사업자등록번호는 000-00-00000 형식으로 나간다", () => {
+  const aoa = ledgerToAoa(merged);
+  const index = EXPORT_COLUMNS.findIndex((column) => column.key === "bizNo");
+  const value = String(aoa[1][index]);
+  assert.match(value, /^\d{3}-\d{2}-\d{5}$/);
+});
+
+check("xlsx 를 만들고 다시 읽어 값·시트·서식을 확인한다", () => {
+  const book = buildWorkbook(merged, summary, {
+    generatedAt: new Date(2026, 11, 16, 10, 30),
+    period: { from: "2026-07-01", to: "2026-09-30", label: "2026년 3분기" },
+  });
+  assert.deepEqual(book.SheetNames, ["요약", "매입매출장", "불공제-검토"]);
+
+  const buffer = workbookToArrayBuffer(book);
+  const reopened = XLSX.read(new Uint8Array(buffer), { type: "array" });
+
+  const ledger = XLSX.utils.sheet_to_json<unknown[]>(reopened.Sheets["매입매출장"], { header: 1 });
+  assert.equal(ledger.length, merged.length + 1);
+  assert.equal(ledger[0][1], "거래일자");
+  assert.equal(ledger[1][6], 120000);
+  assert.equal(ledger[1][12], "일반 매입");
+
+  const summarySheet = XLSX.utils.sheet_to_json<unknown[]>(reopened.Sheets["요약"], { header: 1 });
+  const flat = JSON.stringify(summarySheet);
+  assert.match(flat, /예상 납부세액/);
+  assert.match(flat, /459,000|459000/);
+
+  const excluded = XLSX.utils.sheet_to_json<unknown[]>(reopened.Sheets["불공제-검토"], { header: 1 });
+  assert.equal(excluded.length, 1 + summary.nonDeductibleCount + summary.reviewCount);
+});
+
+check("xlsx 숫자 칸에는 천 단위 서식이 들어간다", () => {
+  const book = buildWorkbook(merged, summary);
+  const sheet = book.Sheets["매입매출장"];
+  const range = XLSX.utils.decode_range(sheet["!ref"]!);
+  let formatted = 0;
+  for (let c = range.s.c; c <= range.e.c; c += 1) {
+    const cell = sheet[XLSX.utils.encode_cell({ r: 1, c })] as XLSX.CellObject | undefined;
+    if (cell && cell.t === "n" && cell.z === "#,##0") formatted += 1;
+  }
+  assert.ok(formatted >= 3, `숫자 서식 칸 ${formatted}개`);
+  assert.ok(sheet["!cols"] && sheet["!cols"].length === EXPORT_COLUMNS.length);
+});
+
+check("CSV 는 UTF-8 BOM 으로 시작하고 줄바꿈은 CRLF", () => {
+  const csv = ledgerToCsv(merged);
+  assert.equal(csv.charCodeAt(0), 0xfeff);
+  assert.match(csv, /\r\n/);
+  const body = ledgerToCsvBody(merged);
+  assert.equal(body.split("\r\n").length, merged.length + 1);
+});
+
+check("CSV 따옴표·쉼표가 든 값은 감싸서 내보낸다", () => {
+  const row: LedgerRow = {
+    ...merged[0],
+    memo: '거래처 담당자 "김" 과 상담, 2차 협의',
+  };
+  const csv = ledgerToCsvBody([row]);
+  assert.match(csv, /"거래처 담당자 ""김"" 과 상담, 2차 협의"/);
+  const reparsed = readTablesFromText("check.csv", csv);
+  const last = reparsed[0].rows[1];
+  assert.equal(last[last.length - 1], '거래처 담당자 "김" 과 상담, 2차 협의');
+});
+
+check("CSV 왕복: 내보낸 파일 다시 읽으면 같은 건수", () => {
+  const csv = ledgerToCsvBody(merged);
+  const tables = readTablesFromText("roundtrip.csv", csv);
+  const again = analyzeFile("roundtrip.csv", tables, "purchase");
+  assert.equal(again.rows.length, merged.length);
+  assert.equal(again.rows[0].date, merged[0].date);
+});
+
+check("요약 시트에는 신고 기간과 납부세액이 들어간다", () => {
+  const aoa = summaryToAoa(summary, {
+    period: { from: "2026-07-01", to: "2026-09-30", label: "2026년 3분기" },
+    generatedAt: new Date(2026, 11, 16, 9, 5),
+  });
+  const text = JSON.stringify(aoa);
+  assert.match(text, /2026년 3분기/);
+  assert.match(text, /예상 납부세액/);
+});
+
+check("파일 이름은 위험한 문자를 걷어 낸다", () => {
+  assert.equal(safeFileName("매입매출장 2026/3분기", "xlsx"), "매입매출장-2026-3분기.xlsx");
+  assert.equal(safeFileName("tax:mate*", ".csv"), "tax-mate.csv");
+  assert.equal(safeFileName("", "csv"), "taxmate.csv");
+});
+
+/* ---------------------------------------------------------------- */
+/* 7. 중복 표시와 기간                                               */
+/* ---------------------------------------------------------------- */
+
+section("7. 중복 표시와 기간");
+
+check("같은 거래가 두 번 들어오면 두 번째에 중복 표시", () => {
+  const once = merged[0];
+  const twice = flagDuplicates([once, { ...once }]);
+  assert.equal(twice[0].auto.warning, undefined);
+  assert.match(twice[1].auto.warning ?? "", /중복/);
+});
+
+check("분기 안의 거래는 분기 이름으로 표시된다", () => {
+  const period = periodFromRows(merged);
+  assert.equal(period.from, "2026-07-03");
+  assert.equal(period.to, "2026-09-30");
+  assert.equal(period.label, "2026년 3분기");
+});
+
+check("거래일자가 없으면 기간 미확인", () => {
+  const period = periodFromRows([]);
+  assert.equal(period.label, "기간 미확인");
+});
+
+check("시트를 바꾸거나 방향을 바꾸면 다시 읽는다", () => {
+  const swapped = reanalyze(invoiceTable, { side: "sales" });
+  assert.equal(swapped.rows[0].side, "sales");
+  assert.equal(swapped.side, "sales");
+  const sheetZero = reanalyze(invoiceTable, { sheetIndex: 0 });
+  assert.equal(sheetZero.rows.length, 9);
+});
+
+/* ---------------------------------------------------------------- */
+/* 8. 공개 샘플 파일                                                 */
+/* ---------------------------------------------------------------- */
+
+section("8. 공개 샘플 파일 (public/samples)");
+
+const sampleDir = join(process.cwd(), "public", "samples");
+const sampleExpectations: { file: string; count: number }[] = [
+  { file: "sample-purchase-invoices.xlsx", count: 9 },
+  { file: "sample-purchase-card.xlsx", count: 6 },
+  { file: "sample-sales-invoices.csv", count: 6 },
+];
+
+for (const expectation of sampleExpectations) {
+  const path = join(sampleDir, expectation.file);
+  check(`${expectation.file} 를 읽어 ${expectation.count}건`, () => {
+    assert.ok(existsSync(path), `${path} 가 없습니다. npm run samples 로 만드세요.`);
+    const buffer = readFileSync(path);
+    const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+    const tables = expectation.file.endsWith(".csv")
+      ? readTablesFromText(expectation.file, new TextDecoder("utf-8").decode(arrayBuffer).replace(/^\ufeff/, ""))
+      : readTablesFromArrayBuffer(expectation.file, arrayBuffer);
+    const analysis = analyzeFile(expectation.file, tables);
+    assert.equal(analysis.rows.length, expectation.count);
+  });
+}
+
+/* ---------------------------------------------------------------- */
+/* 9. 한자·일본어 문자 0건                                           */
+/* ---------------------------------------------------------------- */
+
+section("9. 소스에 한자·일본어 문자 0건");
+
+/** 한자, 가나, 반각 가나, 한자 부수·호환 영역 */
+const FORBIDDEN = /[\u2E80-\u2EFF\u3005\u3006\u303B\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF66-\uFF9F]/;
+
+function collectFiles(root: string, extensions: string[], skip: string[] = []): string[] {
+  const result: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir)) {
+      const full = join(dir, entry);
+      if (skip.includes(entry)) continue;
+      const stats = statSync(full);
+      if (stats.isDirectory()) walk(full);
+      else if (extensions.some((extension) => full.endsWith(extension))) result.push(full);
+    }
+  };
+  walk(root);
+  return result;
+}
+
+const sourceFiles = [
+  ...collectFiles(join(process.cwd(), "src"), [".ts", ".tsx", ".css"]),
+  ...collectFiles(join(process.cwd(), "tests"), [".ts"]),
+  ...collectFiles(join(process.cwd(), "scripts"), [".ts", ".mjs", ".py", ".html"]),
+  ...collectFiles(join(process.cwd(), "public"), [".txt", ".xml"], ["samples"]),
+  join(process.cwd(), "README.md"),
+].filter((file) => existsSync(file));
+
+check(`검사 대상 ${sourceFiles.length}개 파일에 한자·일본어가 없다`, () => {
+  const offenders: string[] = [];
+  for (const file of sourceFiles) {
+    const text = readFileSync(file, "utf8");
+    text.split("\n").forEach((line, index) => {
+      if (FORBIDDEN.test(line)) {
+        const found = line.match(FORBIDDEN);
+        offenders.push(`${relative(process.cwd(), file)}:${index + 1}  "${line.trim()}"  (${found?.[0]})`);
+      }
+    });
+  }
+  assert.deepEqual(offenders, []);
+});
+
+check("샘플 파일 안에도 한자·일본어가 없다", () => {
+  const files = collectFiles(sampleDir, [".csv"]);
+  const offenders: string[] = [];
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    if (FORBIDDEN.test(text)) offenders.push(file);
+  }
+  assert.deepEqual(offenders, []);
+});
+
+/* ---------------------------------------------------------------- */
+
+console.log(`\n${"-".repeat(56)}`);
+if (failures.length === 0) {
+  console.log(`전체 ${passed}개 검사 통과`);
+} else {
+  console.log(`통과 ${passed}개 · 실패 ${failures.length}개\n`);
+  failures.forEach((failure) => console.log(`• ${failure}\n`));
+  process.exitCode = 1;
+}
