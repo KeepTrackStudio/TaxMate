@@ -4,7 +4,7 @@ export const SITE = {
   title: "TaxMate — 홈택스 매입매출·부가세 정리기",
   description:
     "홈택스 전자세금계산서·현금영수증·사업용 신용카드 엑셀을 올리면 공제·불공제를 자동 분류하고 예상 부가세를 바로 계산합니다. 파일은 서버로 전송되지 않고 브라우저 안에서만 처리됩니다.",
-  url: (process.env.NEXT_PUBLIC_SITE_URL ?? "https://taxmate-keep.vercel.app").replace(/\/$/, ""),
+  url: (process.env.NEXT_PUBLIC_SITE_URL ?? "https://taxmate-jet.vercel.app").replace(/\/$/, ""),
   studio: "KeepTrackStudio",
   studioUrl: "https://keeptrackstudio.github.io/",
   email: "oyc2902@gmail.com",

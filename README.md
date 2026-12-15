@@ -7,6 +7,7 @@
 - **파일은 서버로 가지 않습니다.** 파싱·분류·계산·내보내기 전부 브라우저 안에서 끝납니다.
 - 회원가입·로그인·설치가 없습니다.
 - 운영: KeepTrackStudio · https://keeptrackstudio.github.io/
+- 라이브: https://taxmate-jet.vercel.app (Vercel `taxmate` 프로젝트 · GitHub `KeepTrackStudio/TaxMate`)
 
 ## 핵심 기능
 
@@ -72,7 +73,7 @@ npm run samples    # public/samples/*.xlsx, *.csv 다시 만들기
 
 ```
 NEXT_PUBLIC_ADSENSE_CLIENT=   # 없으면 광고 스크립트·광고 영역을 그리지 않음
-NEXT_PUBLIC_SITE_URL=https://taxmate-keep.vercel.app
+NEXT_PUBLIC_SITE_URL=https://taxmate-jet.vercel.app
 ```
 
 `public/ads.txt`에는 애드센스 게시자 ID가 들어 있습니다
