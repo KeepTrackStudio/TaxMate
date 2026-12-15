@@ -1,5 +1,6 @@
-/** 매입·매출을 모아 예상 부가세를 계산한다. */
+/** 매입·매출을 모아 예상 부가세(한국) / 공제 요약(영어)을 계산한다. */
 import { effectiveStatus } from "./classify";
+import type { Locale } from "./locale";
 import type { LedgerRow, PeriodInfo, VatSummary } from "./types";
 
 export function emptySummary(): VatSummary {
@@ -23,6 +24,13 @@ export function emptySummary(): VatSummary {
     reviewCount: 0,
     nonDeductibleCount: 0,
     taxMismatchCount: 0,
+    incomeSupply: 0,
+    deductibleSupply: 0,
+    nonDeductibleSupply: 0,
+    reviewSupply: 0,
+    netProfit: 0,
+    taxableProfit: 0,
+    nonDeductibleRows: 0,
   };
 }
 
@@ -33,12 +41,15 @@ function taxMismatch(row: LedgerRow): boolean {
   return Math.abs(expected - row.tax) > 1;
 }
 
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
 export function summarize(rows: LedgerRow[]): VatSummary {
   const summary = emptySummary();
 
   for (const row of rows) {
     if (row.side === "sales") {
       summary.salesCount += 1;
+      summary.incomeSupply += row.supply;
       if (row.taxKind === "zero") {
         summary.salesZeroCount += 1;
         summary.salesZeroSupply += row.supply;
@@ -60,13 +71,17 @@ export function summarize(rows: LedgerRow[]): VatSummary {
     switch (status) {
       case "ok":
         summary.deductibleTax += row.tax;
+        summary.deductibleSupply += row.supply;
         break;
       case "no":
         summary.nonDeductibleTax += row.tax;
+        summary.nonDeductibleSupply += row.supply;
         summary.nonDeductibleCount += row.tax > 0 ? 1 : 0;
+        summary.nonDeductibleRows += 1;
         break;
       case "check":
         summary.reviewTax += row.tax;
+        summary.reviewSupply += row.supply;
         summary.reviewCount += 1;
         break;
       default:
@@ -84,6 +99,15 @@ export function summarize(rows: LedgerRow[]): VatSummary {
   summary.expectedTaxIfReviewDeducted = summary.salesTax - (summary.deductibleTax + summary.reviewTax);
   summary.taxMismatchCount = rows.filter(taxMismatch).length;
 
+  // 영어 화면용 요약 (부가세가 아니라 소득 기준 손익)
+  summary.incomeSupply = round2(summary.incomeSupply);
+  summary.purchaseSupply = round2(summary.purchaseSupply);
+  summary.deductibleSupply = round2(summary.deductibleSupply);
+  summary.nonDeductibleSupply = round2(summary.nonDeductibleSupply);
+  summary.reviewSupply = round2(summary.reviewSupply);
+  summary.netProfit = round2(summary.incomeSupply - summary.purchaseSupply);
+  summary.taxableProfit = round2(summary.incomeSupply - summary.deductibleSupply);
+
   return summary;
 }
 
@@ -92,10 +116,16 @@ export function isRefund(summary: VatSummary): boolean {
   return summary.expectedTax < 0;
 }
 
-/** 거래일자 범위로 신고 기간을 만든다. */
-export function periodFromRows(rows: LedgerRow[]): PeriodInfo {
+/** 거래일자 범위로 기간을 만든다. */
+export function periodFromRows(rows: LedgerRow[], locale: Locale = "ko"): PeriodInfo {
   const dates = rows.map((row) => row.date).filter((date): date is string => Boolean(date)).sort();
-  if (dates.length === 0) return { from: null, to: null, label: "기간 미확인" };
+  if (dates.length === 0) {
+    return {
+      from: null,
+      to: null,
+      label: locale === "en" ? "Period unknown" : "기간 미확인",
+    };
+  }
 
   const from = dates[0];
   const to = dates[dates.length - 1];
@@ -107,9 +137,17 @@ export function periodFromRows(rows: LedgerRow[]): PeriodInfo {
   const quarter = (month: number): number => Math.floor((month - 1) / 3) + 1;
   let label = `${from} ~ ${to}`;
   if (startYear === endYear && quarter(startMonth) === quarter(endMonth)) {
-    label = `${startYear}년 ${quarter(startMonth)}분기`;
+    label =
+      locale === "en"
+        ? `${startYear} Q${quarter(startMonth)}`
+        : `${startYear}년 ${quarter(startMonth)}분기`;
   } else if (startYear === endYear) {
-    label = `${startYear}년 ${quarter(startMonth)}분기 ~ ${quarter(endMonth)}분기`;
+    label =
+      locale === "en"
+        ? `${startYear} Q${quarter(startMonth)} – Q${quarter(endMonth)}`
+        : `${startYear}년 ${quarter(startMonth)}분기 ~ ${quarter(endMonth)}분기`;
+  } else if (locale === "en") {
+    label = `${from} – ${to}`;
   }
 
   return { from, to, label };

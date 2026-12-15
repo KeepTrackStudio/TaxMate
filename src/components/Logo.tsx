@@ -1,10 +1,16 @@
-export default function LogoMark({ className = "h-9 w-9" }: { className?: string }) {
+export default function LogoMark({
+  className = "h-9 w-9",
+  label = "TaxMate",
+}: {
+  className?: string;
+  label?: string;
+}) {
   return (
     <svg
       viewBox="0 0 40 40"
       className={className}
       role="img"
-      aria-label="TaxMate 로고"
+      aria-label={label}
       xmlns="http://www.w3.org/2000/svg"
     >
       <defs>

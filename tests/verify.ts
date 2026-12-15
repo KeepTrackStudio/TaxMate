@@ -17,10 +17,11 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import * as XLSX from "xlsx";
 
-import { classify, effectiveStatus, flagDuplicates } from "../src/lib/classify";
+import { classify, effectiveStatus, flagDuplicates, PURCHASE_RULES_EN } from "../src/lib/classify";
 import {
   buildWorkbook,
   EXPORT_COLUMNS,
+  EXPORT_COLUMNS_EN,
   ledgerToAoa,
   ledgerToCsv,
   ledgerToCsvBody,
@@ -44,6 +45,7 @@ import {
 import { analyzeFile, guessSide, mergeAnalyses, reanalyze } from "../src/lib/pipeline";
 import { readTablesFromArrayBuffer, readTablesFromText } from "../src/lib/read-file";
 import { SAMPLE_FILES } from "../src/lib/sample";
+import { SAMPLE_FILES_EN } from "../src/lib/sample-en";
 import { periodFromRows, summarize } from "../src/lib/summary";
 import type { LedgerRow } from "../src/lib/types";
 
@@ -659,6 +661,145 @@ check("샘플 파일 안에도 한자·일본어가 없다", () => {
     if (FORBIDDEN.test(text)) offenders.push(file);
   }
   assert.deepEqual(offenders, []);
+});
+
+/* ---------------------------------------------------------------- */
+/* 10. 영어 화면 (/en)                                               */
+/* ---------------------------------------------------------------- */
+
+section("10. 영어 화면 (/en) - 프리랜서 지출 분류");
+
+const enAnalyses = SAMPLE_FILES_EN.map((sample) =>
+  analyzeFile(sample.fileName, [{ name: sample.sheet, rows: sample.rows }], sample.side, "en"),
+);
+const enMerged = mergeAnalyses(enAnalyses, "en");
+const enSummary = summarize(enMerged);
+
+check("영문 샘플 3개 파일을 25건으로 읽는다", () => {
+  assert.deepEqual(
+    enAnalyses.map((analysis) => analysis.rows.length),
+    [13, 6, 6],
+  );
+  assert.equal(enMerged.length, 25);
+});
+
+check("제목 줄이 붙은 영문 지출 장부도 머리글을 찾는다", () => {
+  assert.equal(enAnalyses[0].headerRowNumber, 4);
+  assert.equal(enAnalyses[0].rows[0].vendor, "Google Ads");
+  assert.equal(enAnalyses[0].rows[0].supply, 820);
+  // Tax ID 는 원문 그대로 남기고, 한국 사업자번호 검증대상으로 보지 않는다
+  assert.equal(enAnalyses[0].rows[0].bizNo, "US-84-2938104");
+  assert.ok(!(enAnalyses[0].rows[0].auto.warning ?? "").includes("checksum"));
+});
+
+check("세액 없는 카드 명세서는 세율을 지어내지 않는다", () => {
+  const card = enAnalyses[1];
+  assert.equal(card.rows[0].tax, 0);
+  assert.equal(card.rows[0].total, card.rows[0].supply);
+});
+
+check("가맹점·설명으로 공제·불공제·검토를 나눈다", () => {
+  const byVendor = (name: string) => enMerged.find((row) => row.vendor === name)!;
+  assert.equal(effectiveStatus(byVendor("Google Ads")), "ok");
+  assert.equal(byVendor("Google Ads").auto.label, "Marketing & advertising");
+  assert.equal(effectiveStatus(byVendor("Notion Labs")), "ok");
+  assert.equal(effectiveStatus(byVendor("Blue Bottle Coffee")), "check");
+  assert.equal(effectiveStatus(byVendor("Whole Foods Market")), "no");
+  assert.equal(effectiveStatus(byVendor("Netflix")), "no");
+  assert.equal(effectiveStatus(byVendor("City of Austin")), "no");
+  assert.equal(effectiveStatus(byVendor("Delta Air Lines")), "check");
+});
+
+check("수입 건은 공제 판정 대상이 아니고 라벨이 영어다", () => {
+  const income = enMerged.filter((row) => row.side === "sales");
+  assert.equal(income.length, 6);
+  assert.ok(income.every((row) => effectiveStatus(row) === "na"));
+  assert.ok(income.every((row) => !/[\uac00-\ud7a3]/.test(row.auto.label + row.auto.reason)));
+});
+
+check("영문 요약은 수입·지출·공제 금액으로 계산된다", () => {
+  assert.equal(enSummary.incomeSupply, 18400);
+  assert.ok(Math.abs(enSummary.purchaseSupply - 4873.47) < 0.01, String(enSummary.purchaseSupply));
+  assert.ok(enSummary.deductibleSupply > 0);
+  assert.ok(enSummary.nonDeductibleRows >= 3);
+  assert.equal(
+    enSummary.taxableProfit,
+    Math.round((enSummary.incomeSupply - enSummary.deductibleSupply) * 100) / 100,
+  );
+  assert.equal(
+    enSummary.netProfit,
+    Math.round((enSummary.incomeSupply - enSummary.purchaseSupply) * 100) / 100,
+  );
+  // 공제 + 불공제 + 검토가 전체 지출과 같다
+  const split = enSummary.deductibleSupply + enSummary.nonDeductibleSupply + enSummary.reviewSupply;
+  assert.ok(Math.abs(split - enSummary.purchaseSupply) < 0.05, `${split} vs ${enSummary.purchaseSupply}`);
+});
+
+check("영문 기간 표기는 분기로 줄여 쓴다", () => {
+  assert.equal(periodFromRows(enMerged, "en").label, "2026 Q3");
+  assert.equal(periodFromRows([], "en").label, "Period unknown");
+});
+
+check("영문 내보내기는 영어 시트·열·서식으로 만들어진다", () => {
+  assert.equal(EXPORT_COLUMNS_EN.length, 16);
+  assert.deepEqual(
+    EXPORT_COLUMNS_EN.slice(0, 4).map((column) => column.label),
+    ["No", "Date", "Type", "Vendor"],
+  );
+  const book = buildWorkbook(enMerged, enSummary, {
+    period: periodFromRows(enMerged, "en"),
+    generatedAt: new Date("2026-12-16T00:00:00Z"),
+    locale: "en",
+  });
+  const buffer = workbookToArrayBuffer(book);
+  const readBack = XLSX.read(buffer, { type: "array" });
+  assert.deepEqual(readBack.SheetNames, ["Summary", "Ledger", "Not deductible - review"]);
+  const ledger = XLSX.utils.sheet_to_json<unknown[]>(readBack.Sheets["Ledger"], { header: 1 });
+  assert.deepEqual(ledger[0], EXPORT_COLUMNS_EN.map((column) => column.label));
+  assert.equal(ledger.length, enMerged.length + 1);
+  const summarySheet = XLSX.utils.sheet_to_json<unknown[]>(readBack.Sheets["Summary"], { header: 1 });
+  const flat = JSON.stringify(summarySheet);
+  assert.ok(flat.includes("TaxMate expense & deductible summary"));
+  assert.ok(flat.includes("Estimated taxable profit"));
+  assert.ok(!/[\uac00-\ud7a3]/.test(flat), flat.slice(0, 200));
+});
+
+check("영문 CSV 는 UTF-8 BOM 과 영어 머리글로 나간다", () => {
+  const csv = ledgerToCsv(enMerged, "en");
+  assert.ok(csv.startsWith("\ufeff"));
+  const header = ledgerToCsvBody(enMerged, "en").split("\r\n")[0];
+  assert.ok(header.startsWith("No,Date,Type,Vendor"), header);
+  assert.ok(!/[\uac00-\ud7a3]/.test(header), header);
+});
+
+check("영문 중복 표시도 영어로 붙는다", () => {
+  const once = enMerged[0];
+  const twice = flagDuplicates([once, { ...once }], "en");
+  assert.match(twice[1].auto.warning ?? "", /duplicate|Duplicate/);
+});
+
+check("영문 규칙 목록은 10개이며 모두 영어 라벨이다", () => {
+  assert.equal(PURCHASE_RULES_EN.length, 10);
+  assert.ok(PURCHASE_RULES_EN.every((rule) => !/[\uac00-\ud7a3]/.test(rule.label + rule.reason)));
+});
+
+check("공개 영문 샘플 파일을 읽는다", () => {
+  const expectations: { file: string; count: number }[] = [
+    { file: "en-sample-expenses.xlsx", count: 13 },
+    { file: "en-sample-card-statement.csv", count: 6 },
+    { file: "en-sample-income.csv", count: 6 },
+  ];
+  for (const expectation of expectations) {
+    const path = join(sampleDir, expectation.file);
+    assert.ok(existsSync(path), `${path} 가 없습니다. npm run samples 로 만드세요.`);
+    const buffer = readFileSync(path);
+    const arrayBuffer = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+    const tables = expectation.file.endsWith(".csv")
+      ? readTablesFromText(expectation.file, new TextDecoder("utf-8").decode(arrayBuffer).replace(/^\ufeff/, ""))
+      : readTablesFromArrayBuffer(expectation.file, arrayBuffer);
+    const analysis = analyzeFile(expectation.file, tables, undefined, "en");
+    assert.equal(analysis.rows.length, expectation.count, expectation.file);
+  }
 });
 
 /* ---------------------------------------------------------------- */

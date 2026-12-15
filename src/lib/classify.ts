@@ -10,6 +10,7 @@
  * 세무 판단이 애매한 항목은 "검토 필요"로 두고, 사용자가 한 번에 뒤집을 수 있게 한다.
  */
 import type { Classification, DeductStatus, LedgerRow } from "./types";
+import type { Locale } from "./locale";
 import { isValidBizNo, normalizeHeader } from "./normalize";
 
 export interface RuleDefinition {
@@ -149,30 +150,294 @@ export const PURCHASE_RULES: RuleDefinition[] = [
   },
 ];
 
-const RULE_BY_CODE = new Map(PURCHASE_RULES.map((rule) => [rule.code, rule]));
+/**
+ * 영어 화면(글로벌 프리랜서·소상공인)용 분류 규칙.
+ * 특정 국가의 세법이 아니라, 널리 통용되는 "공제 가능/불가/확인 필요" 기준을 쓴다.
+ */
+export const PURCHASE_RULES_EN: RuleDefinition[] = [
+  {
+    code: "fines",
+    label: "Fines, tax and finance",
+    status: "no",
+    keywords: [
+      "fine",
+      "penalty",
+      "late fee",
+      "interest",
+      "bank fee",
+      "income tax",
+      "vat payment",
+      "tax payment",
+      "dividend",
+      "loan repayment",
+      "capital repayment",
+    ],
+    reason: "Fines, penalties, tax payments and loan principal are not deductible business expenses.",
+  },
+  {
+    code: "entertainment",
+    label: "Meals & entertainment",
+    status: "check",
+    keywords: [
+      "restaurant",
+      "cafe",
+      "coffee",
+      "bar",
+      "pub",
+      "brewery",
+      "dinner",
+      "lunch",
+      "drinks",
+      "takeaway",
+      "takeout",
+      "catering",
+      "bistro",
+      "steakhouse",
+    ],
+    reason:
+      "Meals are only partly deductible in most countries, and client entertainment is often not deductible at all. Keep the receipt and the business reason.",
+  },
+  {
+    code: "vehicle",
+    label: "Vehicle & fuel",
+    status: "check",
+    keywords: [
+      "fuel",
+      "petrol",
+      "gasoline",
+      "gas station",
+      "diesel",
+      "parking",
+      "toll",
+      "car rental",
+      "car lease",
+      "vehicle",
+      "mileage",
+      "tyre",
+      "tire",
+      "car wash",
+      "motor insurance",
+    ],
+    reason:
+      "Vehicle costs are deductible only for the business share of use. Log the business kilometres or mark them non-deductible.",
+  },
+  {
+    code: "travel",
+    label: "Travel & accommodation",
+    status: "check",
+    keywords: [
+      "airline",
+      "airways",
+      "flight",
+      "hotel",
+      "airbnb",
+      "booking.com",
+      "train",
+      "railway",
+      "taxi",
+      "uber",
+      "lyft",
+      "hostel",
+      "resort",
+    ],
+    reason:
+      "Business travel is usually deductible, but the trip has to be for work. Attach the itinerary or the client meeting.",
+  },
+  {
+    code: "personal",
+    label: "Personal spending",
+    status: "no",
+    keywords: [
+      "grocery",
+      "groceries",
+      "grocer",
+      "supermarket",
+      "convenience store",
+      "pharmacy",
+      "gym",
+      "fitness",
+      "salon",
+      "barber",
+      "spa",
+      "clothing",
+      "shoes",
+      "netflix",
+      "spotify",
+      "streaming",
+      "gaming",
+      "holiday",
+      "vacation",
+      "gift shop",
+      "pet shop",
+    ],
+    reason: "This looks like personal spending rather than a business cost. Mark it deductible only with business evidence.",
+  },
+  {
+    code: "software",
+    label: "Software & subscriptions",
+    status: "ok",
+    keywords: [
+      "subscription",
+      "saas",
+      "software",
+      "license",
+      "licence",
+      "cloud",
+      "hosting",
+      "domain",
+      "adobe",
+      "notion",
+      "slack",
+      "zoom",
+      "figma",
+      "github",
+      "google workspace",
+      "microsoft 365",
+    ],
+    reason: "Software and subscriptions used for the business are deductible.",
+  },
+  {
+    code: "office",
+    label: "Office & supplies",
+    status: "ok",
+    keywords: [
+      "stationery",
+      "office supplies",
+      "printer",
+      "toner",
+      "ink",
+      "paper",
+      "desk",
+      "chair",
+      "furniture",
+      "postage",
+      "courier",
+      "shipping supplies",
+    ],
+    reason: "Office supplies and small equipment used in the business are deductible.",
+  },
+  {
+    code: "marketing",
+    label: "Marketing & advertising",
+    status: "ok",
+    keywords: [
+      "advertising",
+      "google ads",
+      "facebook ads",
+      "meta ads",
+      "campaign",
+      "marketing",
+      "promotion",
+      "branding",
+      "design fee",
+      "printing",
+      "web design",
+      "seo",
+    ],
+    reason: "Advertising and marketing costs for the business are deductible.",
+  },
+  {
+    code: "professional",
+    label: "Professional fees",
+    status: "ok",
+    keywords: [
+      "accountant",
+      "accounting",
+      "bookkeeping",
+      "legal",
+      "lawyer",
+      "consulting",
+      "consultant",
+      "audit",
+      "notary",
+      "tax advisor",
+    ],
+    reason: "Fees paid to accountants, lawyers and consultants for the business are deductible.",
+  },
+  {
+    code: "evidence",
+    label: "No valid receipt",
+    status: "check",
+    keywords: [],
+    reason: "Without an invoice, card or cash receipt there is usually nothing to deduct. Attach the document if it exists.",
+  },
+];
+
+export function rulesFor(locale: Locale): RuleDefinition[] {
+  return locale === "en" ? PURCHASE_RULES_EN : PURCHASE_RULES;
+}
+
+const RULE_BY_CODE = new Map(
+  [...PURCHASE_RULES, ...PURCHASE_RULES_EN].map((rule) => [rule.code, rule])
+);
 
 export function getRule(code: string): RuleDefinition | undefined {
   return RULE_BY_CODE.get(code);
 }
 
+function tokenKey(word: string): string {
+  let w = word.toLowerCase();
+  if (w.length > 4) {
+    if (w.endsWith("ies")) w = `${w.slice(0, -3)}y`;
+    else if (w.endsWith("es") && !w.endsWith("ses")) w = w.slice(0, -2);
+    else if (w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
+  }
+  return w;
+}
+
+/**
+ * 영문 키워드는 단어 단위로 찾는다.
+ * ("spa" 가 "supplies paper" 에 걸리거나 "subscription" 이 "subscriptions" 를 놓치는 문제 방지)
+ */
 function findKeyword(text: string, keywords: string[]): string | undefined {
   if (!text) return undefined;
   const normalized = normalizeHeader(text);
+  const tokens = new Set(
+    text
+      .toLowerCase()
+      .split(/[^a-z0-9']+/)
+      .filter(Boolean)
+      .map(tokenKey)
+  );
+
   for (const keyword of keywords) {
     const needle = normalizeHeader(keyword);
-    if (needle && normalized.includes(needle)) return keyword;
+    if (!needle) continue;
+    if (/^[a-z0-9 &'.-]+$/.test(keyword.toLowerCase())) {
+      if (keyword.includes(" ")) {
+        if (normalized.includes(needle)) return keyword;
+        continue;
+      }
+      if (tokens.has(tokenKey(keyword))) return keyword;
+      continue;
+    }
+    if (normalized.includes(needle)) return keyword;
   }
   return undefined;
 }
 
-export type ClassifyInput = Pick<LedgerRow, "side" | "taxKind" | "evidence" | "item" | "vendor" | "tax" | "bizNo" | "date" | "supply">;
+export type ClassifyInput = Pick<
+  LedgerRow,
+  "side" | "taxKind" | "evidence" | "item" | "vendor" | "tax" | "bizNo" | "date" | "supply"
+>;
 
 /** 한 건을 분류한다. 순수 함수라 테스트하기 쉽다. */
-export function classify(row: ClassifyInput): Classification {
+export function classify(row: ClassifyInput, locale: Locale = "ko"): Classification {
+  return locale === "en" ? classifyEn(row) : classifyKo(row);
+}
+
+function warningFor(row: ClassifyInput, locale: Locale): string | undefined {
   const warnings: string[] = [];
-  if (row.bizNo && !isValidBizNo(row.bizNo)) warnings.push("사업자등록번호 검증값 불일치");
-  if (!row.date) warnings.push("거래일자 없음");
-  const warning = warnings.length > 0 ? warnings.join(" · ") : undefined;
+  // 사업자번호 검증값은 한국 번호 전용이다. 영어 화면의 Tax ID 에는 적용하지 않는다.
+  if (locale === "ko" && row.bizNo && !isValidBizNo(row.bizNo)) {
+    warnings.push("사업자등록번호 검증값 불일치");
+  }
+  if (!row.date) warnings.push(locale === "en" ? "Missing date" : "거래일자 없음");
+  return warnings.length > 0 ? warnings.join(" · ") : undefined;
+}
+
+function classifyKo(row: ClassifyInput): Classification {
+  const warning = warningFor(row, "ko");
 
   const withWarning = (result: Classification): Classification =>
     warning ? { ...result, warning } : result;
@@ -210,7 +475,10 @@ export function classify(row: ClassifyInput): Classification {
       status: "na",
       code: "no-tax",
       label: "매입 · 세액 없음",
-      reason: row.taxKind === "exempt" ? "면세 매입은 매입세액이 없습니다." : "세액이 0인 거래라 공제할 세액이 없습니다.",
+      reason:
+        row.taxKind === "exempt"
+          ? "면세 매입은 매입세액이 없습니다."
+          : "세액이 0인 거래라 공제할 세액이 없습니다.",
       warning,
     });
   }
@@ -251,14 +519,83 @@ export function classify(row: ClassifyInput): Classification {
   });
 }
 
+function classifyEn(row: ClassifyInput): Classification {
+  const warning = warningFor(row, "en");
+  const withWarning = (result: Classification): Classification =>
+    warning ? { ...result, warning } : result;
+
+  if (row.side === "sales") {
+    if (row.taxKind === "zero") {
+      return withWarning({
+        status: "na",
+        code: "sales-zero",
+        label: "Income · zero-rated",
+        reason: "Zero-rated income carries no tax.",
+        warning,
+      });
+    }
+    if (row.taxKind === "exempt") {
+      return withWarning({
+        status: "na",
+        code: "sales-exempt",
+        label: "Income · exempt",
+        reason: "Exempt income carries no tax.",
+        warning,
+      });
+    }
+    return withWarning({
+      status: "na",
+      code: "sales",
+      label: "Income",
+      reason: "Counted as income for the period.",
+      warning,
+    });
+  }
+
+  const haystack = `${row.item} ${row.vendor}`;
+  for (const rule of PURCHASE_RULES_EN) {
+    if (rule.keywords.length === 0) continue;
+    const keyword = findKeyword(haystack, rule.keywords);
+    if (keyword) {
+      return withWarning({
+        status: rule.status,
+        code: rule.code,
+        label: rule.label,
+        reason: rule.reason,
+        keyword,
+        warning,
+      });
+    }
+  }
+
+  if (row.evidence === "other") {
+    const rule = getRule("evidence")!;
+    return withWarning({
+      status: rule.status,
+      code: rule.code,
+      label: rule.label,
+      reason: rule.reason,
+      warning,
+    });
+  }
+
+  return withWarning({
+    status: "ok",
+    code: "default",
+    label: "General expense",
+    reason: "An ordinary business expense, treated as deductible.",
+    warning,
+  });
+}
+
 /** 행의 실제 판정 (사용자가 바꾼 값이 있으면 그것을 따른다). */
 export function effectiveStatus(row: LedgerRow): DeductStatus {
   return row.override ?? row.auto.status;
 }
 
 /** 분류를 적용해 새 행 배열을 만든다. */
-export function classifyRows(rows: LedgerRow[]): LedgerRow[] {
-  return rows.map((row) => ({ ...row, auto: classify(row) }));
+export function classifyRows(rows: LedgerRow[], locale: Locale = "ko"): LedgerRow[] {
+  return rows.map((row) => ({ ...row, auto: classify(row, locale) }));
 }
 
 /**
@@ -266,13 +603,14 @@ export function classifyRows(rows: LedgerRow[]): LedgerRow[] {
  * (홈택스에서 기간을 겹쳐 내려받으면 실제로 자주 생긴다.)
  * 금액은 그대로 두고 경고만 붙인다 — 합계를 임의로 바꾸면 신고 금액이 틀어지기 때문.
  */
-export function flagDuplicates(rows: LedgerRow[]): LedgerRow[] {
+export function flagDuplicates(rows: LedgerRow[], locale: Locale = "ko"): LedgerRow[] {
   const seen = new Map<string, LedgerRow>();
+  const label = locale === "en" ? "Possible duplicate (same entry twice)" : "중복 의심(같은 거래가 두 번 있음)";
   return rows.map((row) => {
     const key = [row.side, row.date, row.bizNo, row.vendor, row.total, row.tax].join("|");
     const first = seen.get(key);
     if (first && row.date) {
-      const warning = [row.auto.warning, "중복 의심(같은 거래가 두 번 있음)"].filter(Boolean).join(" · ");
+      const warning = [row.auto.warning, label].filter(Boolean).join(" · ");
       return { ...row, auto: { ...row.auto, warning } };
     }
     if (row.date) seen.set(key, row);

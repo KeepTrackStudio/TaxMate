@@ -2,26 +2,27 @@
 import * as XLSX from "xlsx";
 
 import { effectiveStatus } from "./classify";
+import type { Locale } from "./locale";
 import type { LedgerRow, PeriodInfo, VatSummary } from "./types";
 
-const EVIDENCE_LABEL: Record<LedgerRow["evidence"], string> = {
-  invoice: "세금계산서",
-  "cash-receipt": "현금영수증",
-  card: "신용카드",
-  other: "기타",
+const EVIDENCE_LABEL: Record<LedgerRow["evidence"], Record<Locale, string>> = {
+  invoice: { ko: "세금계산서", en: "Invoice" },
+  "cash-receipt": { ko: "현금영수증", en: "Cash receipt" },
+  card: { ko: "신용카드", en: "Card" },
+  other: { ko: "기타", en: "Other" },
 };
 
-const TAX_KIND_LABEL: Record<LedgerRow["taxKind"], string> = {
-  taxable: "과세",
-  exempt: "면세",
-  zero: "영세율",
+const TAX_KIND_LABEL: Record<LedgerRow["taxKind"], Record<Locale, string>> = {
+  taxable: { ko: "과세", en: "Taxable" },
+  exempt: { ko: "면세", en: "Exempt" },
+  zero: { ko: "영세율", en: "Zero-rated" },
 };
 
-const STATUS_LABEL: Record<string, string> = {
-  ok: "공제",
-  no: "불공제",
-  check: "검토 필요",
-  na: "해당 없음",
+const STATUS_LABEL: Record<string, Record<Locale, string>> = {
+  ok: { ko: "공제", en: "Deductible" },
+  no: { ko: "불공제", en: "Not deductible" },
+  check: { ko: "검토 필요", en: "Review" },
+  na: { ko: "해당 없음", en: "n/a" },
 };
 
 export interface ExportColumn {
@@ -45,32 +46,60 @@ export const EXPORT_COLUMNS: ExportColumn[] = [
   { key: "evidence", label: "증빙", width: 12 },
   { key: "taxKind", label: "과세구분", width: 9 },
   { key: "status", label: "공제여부", width: 11 },
-  { key: "label", label: "분류", width: 14 },
-  { key: "reason", label: "사유", width: 46 },
+  { key: "label", label: "분류", width: 18 },
+  { key: "reason", label: "사유", width: 52 },
   { key: "warning", label: "검토사항", width: 26 },
   { key: "memo", label: "비고", width: 20 },
 ];
+
+/** 영어 화면용 열 구성 */
+export const EXPORT_COLUMNS_EN: ExportColumn[] = [
+  { key: "no", label: "No", width: 6, numeric: true },
+  { key: "date", label: "Date", width: 12 },
+  { key: "side", label: "Type", width: 9 },
+  { key: "vendor", label: "Vendor", width: 26 },
+  { key: "bizNo", label: "Tax ID", width: 16 },
+  { key: "item", label: "Description", width: 30 },
+  { key: "supply", label: "Net amount", width: 14, numeric: true },
+  { key: "tax", label: "Tax", width: 12, numeric: true },
+  { key: "total", label: "Total", width: 14, numeric: true },
+  { key: "evidence", label: "Receipt", width: 13 },
+  { key: "taxKind", label: "Tax type", width: 11 },
+  { key: "status", label: "Deductible", width: 14 },
+  { key: "label", label: "Category", width: 24 },
+  { key: "reason", label: "Reason", width: 56 },
+  { key: "warning", label: "Notes", width: 28 },
+  { key: "memo", label: "Memo", width: 20 },
+];
+
+export function exportColumns(locale: Locale = "ko"): ExportColumn[] {
+  return locale === "en" ? EXPORT_COLUMNS_EN : EXPORT_COLUMNS;
+}
 
 export function formatBizNoForView(bizNo: string): string {
   if (bizNo.length !== 10) return bizNo;
   return `${bizNo.slice(0, 3)}-${bizNo.slice(3, 5)}-${bizNo.slice(5)}`;
 }
 
-function rowValues(row: LedgerRow, index: number): Record<string, string | number> {
+function rowValues(
+  row: LedgerRow,
+  index: number,
+  locale: Locale
+): Record<string, string | number> {
   const status = effectiveStatus(row);
   return {
     no: index + 1,
     date: row.date ?? "",
-    side: row.side === "sales" ? "매출" : "매입",
+    side: row.side === "sales" ? (locale === "en" ? "Income" : "매출") : locale === "en" ? "Expense" : "매입",
     vendor: row.vendor,
     bizNo: formatBizNoForView(row.bizNo),
     item: row.item,
     supply: row.supply,
     tax: row.tax,
     total: row.total,
-    evidence: EVIDENCE_LABEL[row.evidence],
-    taxKind: TAX_KIND_LABEL[row.taxKind],
-    status: STATUS_LABEL[status] ?? "해당 없음",
+    evidence: EVIDENCE_LABEL[row.evidence][locale],
+    taxKind: TAX_KIND_LABEL[row.taxKind][locale],
+    status: STATUS_LABEL[status]?.[locale] ?? (locale === "en" ? "n/a" : "해당 없음"),
     label: row.auto.label,
     reason: row.auto.reason,
     warning: row.auto.warning ?? "",
@@ -79,11 +108,12 @@ function rowValues(row: LedgerRow, index: number): Record<string, string | numbe
 }
 
 /** 매입매출장 표를 2차원 배열로 (머리글 포함) */
-export function ledgerToAoa(rows: LedgerRow[]): (string | number)[][] {
-  const header = EXPORT_COLUMNS.map((column) => column.label);
+export function ledgerToAoa(rows: LedgerRow[], locale: Locale = "ko"): (string | number)[][] {
+  const columns = exportColumns(locale);
+  const header = columns.map((column) => column.label);
   const body = rows.map((row, index) => {
-    const values = rowValues(row, index);
-    return EXPORT_COLUMNS.map((column) => values[column.key] ?? "");
+    const values = rowValues(row, index, locale);
+    return columns.map((column) => values[column.key] ?? "");
   });
   return [header, ...body];
 }
@@ -98,6 +128,7 @@ function styleSheet(
   columns: ExportColumn[],
   headerRowIndex = 0,
   firstDataRow = 1,
+  numberFormat = "#,##0"
 ): void {
   sheet["!cols"] = columns.map((column) => ({ wch: column.width }));
   const range = XLSX.utils.decode_range(sheet["!ref"] ?? "A1");
@@ -106,11 +137,16 @@ function styleSheet(
       if (!column.numeric) return;
       const address = XLSX.utils.encode_cell({ r, c });
       const cell = sheet[address] as XLSX.CellObject | undefined;
-      if (cell && cell.t === "n") cell.z = "#,##0";
+      if (cell && cell.t === "n") cell.z = numberFormat;
     });
   }
   if (range.e.r > headerRowIndex) {
-    sheet["!autofilter"] = { ref: XLSX.utils.encode_range({ s: { r: headerRowIndex, c: 0 }, e: { r: range.e.r, c: range.e.c } }) };
+    sheet["!autofilter"] = {
+      ref: XLSX.utils.encode_range({
+        s: { r: headerRowIndex, c: 0 },
+        e: { r: range.e.r, c: range.e.c },
+      }),
+    };
   }
 }
 
@@ -119,6 +155,8 @@ export interface ExportOptions {
   generatedAt?: Date;
   /** 파일 이름에 쓸 사업자명 (선택) */
   businessName?: string;
+  /** 문서 언어 (기본 ko) */
+  locale?: Locale;
 }
 
 function stamp(date: Date): string {
@@ -127,11 +165,44 @@ function stamp(date: Date): string {
 }
 
 /** 요약 시트 2차원 배열 */
-export function summaryToAoa(summary: VatSummary, options: ExportOptions = {}): (string | number)[][] {
+export function summaryToAoa(
+  summary: VatSummary,
+  options: ExportOptions = {}
+): (string | number)[][] {
+  const locale: Locale = options.locale ?? "ko";
   const generatedAt = options.generatedAt ?? new Date();
-  const periodLabel = options.period?.label ?? "기간 미확인";
+  const periodLabel = options.period?.label ?? (locale === "en" ? "Period unknown" : "기간 미확인");
+
+  if (locale === "en") {
+    return [
+      ["TaxMate expense & deductible summary"],
+      ["Period", periodLabel],
+      ["Created", stamp(generatedAt)],
+      [],
+      ["Item", "Amount", "Count"],
+      ["Income", summary.incomeSupply, summary.salesCount],
+      ["Tax on income", summary.salesTax, ""],
+      ["Zero-rated income", summary.salesZeroSupply, summary.salesZeroCount],
+      ["Exempt income", summary.salesExemptSupply, summary.salesExemptCount],
+      ["Expenses", summary.purchaseSupply, summary.purchaseCount],
+      ["Tax paid", summary.purchaseTax, ""],
+      ["Deductible expenses", summary.deductibleSupply, ""],
+      ["Deductible tax", summary.deductibleTax, ""],
+      ["Non-deductible expenses", summary.nonDeductibleSupply, summary.nonDeductibleRows],
+      ["Needs review (counted as non-deductible)", summary.reviewSupply, summary.reviewCount],
+      [],
+      ["Net profit (income - expenses)", summary.netProfit, ""],
+      ["Estimated taxable profit (income - deductible)", summary.taxableProfit, ""],
+      [],
+      [
+        "Note",
+        "This sheet is a summary of the ledger you entered, not tax advice. Confirm the figures with your accountant before filing.",
+      ],
+    ];
+  }
+
   const payable = summary.expectedTax >= 0;
-  const rows: (string | number)[][] = [
+  return [
     ["TaxMate 부가세 정리 결과"],
     ["신고 기간", periodLabel],
     ["작성일", stamp(generatedAt)],
@@ -148,38 +219,44 @@ export function summaryToAoa(summary: VatSummary, options: ExportOptions = {}): 
     ["검토 필요 세액(불공제로 계산)", summary.reviewTax, summary.reviewCount],
     [],
     [payable ? "예상 납부세액" : "예상 환급세액", Math.abs(summary.expectedTax), ""],
-    [
-      "검토 항목을 모두 공제하면",
-      payable
-        ? Math.abs(summary.expectedTaxIfReviewDeducted)
-        : Math.abs(summary.expectedTaxIfReviewDeducted),
-      "",
-    ],
+    ["검토 항목을 모두 공제하면", Math.abs(summary.expectedTaxIfReviewDeducted), ""],
     [],
     ["참고", "본 자료는 입력한 장부를 바탕으로 한 참고용 계산입니다. 실제 신고는 세무대리인과 확인하세요."],
   ];
-  return rows;
 }
 
+const SHEET_NAMES: Record<Locale, { summary: string; ledger: string; excluded: string }> = {
+  ko: { summary: "요약", ledger: "매입매출장", excluded: "불공제-검토" },
+  en: { summary: "Summary", ledger: "Ledger", excluded: "Not deductible - review" },
+};
+
 /** 매입매출장 + 요약 + 불공제 내역 워크북 */
-export function buildWorkbook(rows: LedgerRow[], summary: VatSummary, options: ExportOptions = {}): XLSX.WorkBook {
+export function buildWorkbook(
+  rows: LedgerRow[],
+  summary: VatSummary,
+  options: ExportOptions = {}
+): XLSX.WorkBook {
+  const locale: Locale = options.locale ?? "ko";
+  const sheets = SHEET_NAMES[locale];
+  const columns = exportColumns(locale);
+  const numberFormat = locale === "en" ? "#,##0.00" : "#,##0";
   const book = XLSX.utils.book_new();
 
   const summarySheet = XLSX.utils.aoa_to_sheet(summaryToAoa(summary, options));
-  summarySheet["!cols"] = [{ wch: 30 }, { wch: 18 }, { wch: 8 }];
-  XLSX.utils.book_append_sheet(book, summarySheet, "요약");
+  summarySheet["!cols"] = [{ wch: 38 }, { wch: 18 }, { wch: 8 }];
+  XLSX.utils.book_append_sheet(book, summarySheet, sheets.summary);
 
-  const ledgerSheet = XLSX.utils.aoa_to_sheet(ledgerToAoa(rows));
-  styleSheet(ledgerSheet, EXPORT_COLUMNS);
-  XLSX.utils.book_append_sheet(book, ledgerSheet, "매입매출장");
+  const ledgerSheet = XLSX.utils.aoa_to_sheet(ledgerToAoa(rows, locale));
+  styleSheet(ledgerSheet, columns, 0, 1, numberFormat);
+  XLSX.utils.book_append_sheet(book, ledgerSheet, sheets.ledger);
 
   const excluded = rows.filter((row) => {
     const status = effectiveStatus(row);
     return status === "no" || status === "check";
   });
-  const excludedSheet = XLSX.utils.aoa_to_sheet(ledgerToAoa(excluded));
-  styleSheet(excludedSheet, EXPORT_COLUMNS);
-  XLSX.utils.book_append_sheet(book, excludedSheet, "불공제-검토");
+  const excludedSheet = XLSX.utils.aoa_to_sheet(ledgerToAoa(excluded, locale));
+  styleSheet(excludedSheet, columns, 0, 1, numberFormat);
+  XLSX.utils.book_append_sheet(book, excludedSheet, sheets.excluded);
 
   return book;
 }
@@ -195,16 +272,16 @@ export function quoteCsvCell(value: string | number): string {
 }
 
 /** CSV 본문 (BOM 없이). 테스트에서 먼저 확인하고, 저장할 때 BOM을 붙인다. */
-export function ledgerToCsvBody(rows: LedgerRow[]): string {
-  const aoa = ledgerToAoa(rows);
+export function ledgerToCsvBody(rows: LedgerRow[], locale: Locale = "ko"): string {
+  const aoa = ledgerToAoa(rows, locale);
   return aoa
     .map((line) => line.map((cell) => quoteCsvCell(cell)).join(","))
     .join("\r\n");
 }
 
 /** 엑셀에서 바로 열리도록 UTF-8 BOM 을 붙인 CSV */
-export function ledgerToCsv(rows: LedgerRow[]): string {
-  return `\ufeff${ledgerToCsvBody(rows)}\r\n`;
+export function ledgerToCsv(rows: LedgerRow[], locale: Locale = "ko"): string {
+  return `\ufeff${ledgerToCsvBody(rows, locale)}\r\n`;
 }
 
 /** 파일 이름으로 쓸 수 없게 만드는 문자를 걷어 낸다. */

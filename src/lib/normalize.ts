@@ -40,6 +40,13 @@ export const FIELD_ALIASES: Record<FieldKey, string[]> = {
     "승인일",
     "일자",
     "날짜",
+    "date",
+    "transaction date",
+    "payment date",
+    "invoice date",
+    "purchase date",
+    "date paid",
+    "posted date",
   ],
   vendor: [
     "상호",
@@ -55,6 +62,18 @@ export const FIELD_ALIASES: Record<FieldKey, string[]> = {
     "사업자명",
     "법인명",
     "거래상대방",
+    "vendor",
+    "supplier",
+    "merchant",
+    "payee",
+    "company",
+    "counterparty",
+    "client",
+    "customer",
+    "customer name",
+    "client name",
+    "seller",
+    "store",
   ],
   bizNo: [
     "사업자등록번호",
@@ -64,11 +83,83 @@ export const FIELD_ALIASES: Record<FieldKey, string[]> = {
     "가맹점사업자번호",
     "등록번호",
     "사업자",
+    "tax id",
+    "tax id number",
+    "vat number",
+    "vat no",
+    "vat id",
+    "business number",
+    "business id",
+    "registration number",
+    "gst number",
+    "tax number",
   ],
-  item: ["품목", "품명", "품목명", "상품명", "거래품목", "사용내역", "내용", "항목", "적요"],
-  supply: ["공급가액", "공급가", "과세표준", "공급가액(원)", "매출공급가액"],
-  tax: ["세액", "부가세", "부가가치세", "매입세액", "매출세액", "세액합계"],
-  total: ["합계", "합계금액", "총액", "승인금액", "사용금액", "결제금액", "거래금액", "금액"],
+  item: [
+    "품목",
+    "품명",
+    "품목명",
+    "상품명",
+    "거래품목",
+    "사용내역",
+    "내용",
+    "항목",
+    "적요",
+    "description",
+    "details",
+    "line item",
+    "item description",
+    "product",
+    "service",
+    "purpose",
+    "narrative",
+  ],
+  supply: [
+    "공급가액",
+    "공급가",
+    "과세표준",
+    "공급가액(원)",
+    "매출공급가액",
+    "net amount",
+    "net total",
+    "subtotal",
+    "sub total",
+    "amount",
+    "amount excl tax",
+    "before tax",
+    "excl vat",
+    "base amount",
+  ],
+  tax: [
+    "세액",
+    "부가세",
+    "부가가치세",
+    "매입세액",
+    "매출세액",
+    "세액합계",
+    "tax amount",
+    "vat amount",
+    "sales tax",
+    "tax",
+    "vat",
+    "gst",
+  ],
+  total: [
+    "합계",
+    "합계금액",
+    "총액",
+    "승인금액",
+    "사용금액",
+    "결제금액",
+    "거래금액",
+    "금액",
+    "total amount",
+    "gross amount",
+    "amount paid",
+    "total incl tax",
+    "inc vat",
+    "total",
+    "gross",
+  ],
   kind: [
     "과세구분",
     "증빙종류",
@@ -79,8 +170,24 @@ export const FIELD_ALIASES: Record<FieldKey, string[]> = {
     "매출매입구분",
     "구분",
     "종류",
+    "receipt type",
+    "evidence",
+    "tax type",
+    "tax treatment",
+    "type",
   ],
-  memo: ["비고", "메모", "참고", "적요사항"],
+  memo: [
+    "비고",
+    "메모",
+    "참고",
+    "적요사항",
+    "note",
+    "notes",
+    "comment",
+    "comments",
+    "remarks",
+    "reference",
+  ],
 };
 
 /** 머리글 비교용으로 공백·기호·괄호를 걷어 낸다. */
@@ -158,12 +265,14 @@ export function detectHeaderRow(rows: unknown[][], maxScan = 25): number {
   return bestIndex;
 }
 
-/** 금액 문자열을 숫자로. 쉼표·원·공백·괄호 음수를 처리한다. */
-export function parseAmount(value: unknown): number | null {
+/** 금액 문자열을 숫자로. 쉼표·원·공백·괄호 음수를 처리한다. decimals=2 면 소수 2자리까지 남긴다. */
+export function parseAmount(value: unknown, decimals = 0): number | null {
   if (value === null || value === undefined) return null;
+  const factor = 10 ** decimals;
+  const round = (number: number) => Math.round(number * factor) / factor;
   if (typeof value === "number") {
     if (!Number.isFinite(value)) return null;
-    return Math.round(value);
+    return round(value);
   }
   let text = String(value).trim();
   if (!text) return null;
@@ -177,7 +286,7 @@ export function parseAmount(value: unknown): number | null {
     .replace(/-$/, "");
 
   if (!/^\d+(\.\d+)?$/.test(text)) return null;
-  const number = Math.round(Number(text));
+  const number = round(Number(text));
   if (!Number.isFinite(number)) return null;
   return negative ? -number : number;
 }
@@ -289,8 +398,8 @@ export function detectTaxKind(text: string): TaxKind | null {
   const value = String(text ?? "");
   if (!value) return null;
   if (/영세|영의|zero/i.test(value)) return "zero";
-  if (/면세/.test(value)) return "exempt";
-  if (/과세/.test(value)) return "taxable";
+  if (/면세|\bexempt/i.test(value)) return "exempt";
+  if (/과세|taxable|standard rate/i.test(value)) return "taxable";
   return null;
 }
 
@@ -302,6 +411,7 @@ export function detectEvidence(text: string): Evidence | null {
   if (/현금영수증|현영|cash/i.test(value)) return "cash-receipt";
   if (/카드|card/i.test(value)) return "card";
   if (/간이|영수증|기타|receipt/i.test(value)) return "other";
+  if (/none|no receipt|no evidence|bank|statement|other/i.test(value)) return "other";
   return null;
 }
 
@@ -309,8 +419,8 @@ export function detectEvidence(text: string): Evidence | null {
 export function detectSide(text: string): "purchase" | "sales" | null {
   const value = String(text ?? "");
   if (!value) return null;
-  if (/매출|판매|수입|sales|sell/i.test(value)) return "sales";
-  if (/매입|구매|비용|지출|purchase|buy|expense/i.test(value)) return "purchase";
+  if (/매출|판매|수입|sales|sell|income|revenue/i.test(value)) return "sales";
+  if (/매입|구매|비용|지출|purchase|buy|expense|spend|cost/i.test(value)) return "purchase";
   return null;
 }
 
@@ -334,6 +444,12 @@ export interface ParseTableOptions {
   firstRowNumber?: number;
   /** 구분 열에 증빙이 없을 때 쓸 기본 증빙 (파일 이름에서 추정) */
   defaultEvidence?: Evidence;
+  /** 금액 소수 자릿수 (기본 0 = 원 단위, 영어 화면은 2) */
+  amountDecimals?: number;
+  /** 세액 열이 비었을 때 가정할 세율 (null 이면 가정하지 않고 0) */
+  taxRate?: number | null;
+  /** 사업자번호 처리 방식: digits(기본, 숫자만·검증값) / text(영어 화면, 원문 유지) */
+  taxIdFormat?: "digits" | "text";
 }
 
 export interface ParseTableResult {
@@ -368,6 +484,7 @@ export function parseTable(rawRows: unknown[][], options: ParseTableOptions): Pa
 
   const rows: LedgerRow[] = [];
   let skippedRows = 0;
+  const amountDecimals = options.amountDecimals ?? 0;
 
   for (let i = headerIndex + 1; i < rawRows.length; i += 1) {
     const raw = rawRows[i] ?? [];
@@ -380,14 +497,17 @@ export function parseTable(rawRows: unknown[][], options: ParseTableOptions): Pa
 
     const date = parseDate(cell("date"));
     const vendor = String(cell("vendor") ?? "").trim();
-    const bizNo = normalizeBizNo(cell("bizNo"));
+    const bizNo =
+      options.taxIdFormat === "text"
+        ? String(cell("bizNo") ?? "").trim()
+        : normalizeBizNo(cell("bizNo"));
     const item = String(cell("item") ?? "").trim();
     const memo = String(cell("memo") ?? "").trim();
     const kindText = String(cell("kind") ?? "").trim();
 
-    let tax = parseAmount(cell("tax"));
-    let supply = parseAmount(cell("supply"));
-    let total = parseAmount(cell("total"));
+    let tax = parseAmount(cell("tax"), amountDecimals);
+    let supply = parseAmount(cell("supply"), amountDecimals);
+    let total = parseAmount(cell("total"), amountDecimals);
 
     // 금액 열이 하나도 없으면 이 표는 금액 자료가 아니다.
     if (supply === null && tax === null && total === null) {
@@ -416,8 +536,13 @@ export function parseTable(rawRows: unknown[][], options: ParseTableOptions): Pa
       total = (supply ?? 0) + (tax ?? 0);
     }
     if (tax === null) {
-      // 세액 열이 비어 있으면 과세 거래로 보고 10%를 계산한다 (원 단위 절사).
-      tax = taxKind === "taxable" ? Math.floor(Math.max(0, supply ?? 0) * 0.1) : 0;
+      // 세액 열이 비어 있으면 과세 거래로 보고 세율을 적용한다.
+      // (한국 자료는 10% 를 가정, 영어 화면은 세율을 가정하지 않는다.)
+      const assumedRate = options.taxRate === undefined ? 0.1 : options.taxRate;
+      tax =
+        taxKind === "taxable" && assumedRate !== null
+          ? Math.round(Math.max(0, supply ?? 0) * assumedRate * 100) / 100
+          : 0;
     }
     if (supply === null) supply = Math.max(0, total - tax);
 

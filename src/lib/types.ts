@@ -97,6 +97,21 @@ export interface VatSummary {
 
   /** 과세 건인데 세액이 공급가액의 10%와 어긋나는 건수 */
   taxMismatchCount: number;
+
+  /** 매출(수입) 공급가액 합계 — 면세·영세율 포함 */
+  incomeSupply: number;
+  /** 공제로 표시된 매입의 공급가액 합계 */
+  deductibleSupply: number;
+  /** 불공제로 표시된 매입의 공급가액 합계 */
+  nonDeductibleSupply: number;
+  /** 검토 필요 매입의 공급가액 합계 */
+  reviewSupply: number;
+  /** 불공제로 표시된 건수 (세액과 무관하게) */
+  nonDeductibleRows: number;
+  /** 수입 - 지출 (참고 손익) */
+  netProfit: number;
+  /** 수입 - 공제 지출 (참고 과세 대상 이익) */
+  taxableProfit: number;
 }
 
 /** 기간 표시용 */

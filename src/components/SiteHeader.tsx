@@ -1,22 +1,25 @@
 import Link from "next/link";
 
 import LogoMark from "@/components/Logo";
+import { copy } from "@/lib/copy";
+import { localePath, type Locale } from "@/lib/locale";
 import { SITE } from "@/lib/site";
 
-const NAV = [
-  { href: "/#app", label: "정리기" },
-  { href: "/#how", label: "사용법" },
-  { href: "/#download", label: "홈택스 자료 받기" },
-  { href: "/#rules", label: "공제 기준" },
-  { href: "/#faq", label: "질문" },
-];
+export default function SiteHeader({ locale = "ko" }: { locale?: Locale }) {
+  const t = copy(locale).header;
+  const home = localePath(locale, "/");
+  const nav = [
+    { href: `${home}#app`, label: t.navApp },
+    { href: `${home}#how`, label: t.navHow },
+    { href: `${home}#rules`, label: t.navRules },
+    { href: `${home}#faq`, label: t.navFaq },
+  ];
 
-export default function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-white/8 bg-ink-900/85 backdrop-blur-xl">
       <div className="shell flex h-16 items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <Link href="/" className="flex items-center gap-2.5 rounded-xl px-1 py-1">
+          <Link href={home} className="flex items-center gap-2.5 rounded-xl px-1 py-1">
             <LogoMark className="h-[34px] w-[34px] drop-shadow-[0_0_16px_rgba(244,183,64,0.35)]" />
             <span className="text-[1.075rem] font-bold tracking-tight text-paper">
               Tax<span className="text-gradient">Mate</span>
@@ -28,16 +31,16 @@ export default function SiteHeader() {
             target="_blank"
             rel="noopener noreferrer"
             className="hidden items-center gap-1.5 rounded-full border border-white/12 bg-white/4 px-2.5 py-1 text-[11.5px] font-semibold text-muted transition hover:border-brand-mint/40 hover:text-brand-mint-soft sm:inline-flex"
-            title="KeepTrackStudio 공식 사이트 (새 창)"
+            title={t.studioTitle}
           >
             <span className="h-1.5 w-1.5 rounded-full bg-brand-mint" />
-            {SITE.studio} 제공
+            {t.studio}
             <span aria-hidden="true">↗</span>
           </a>
         </div>
 
-        <nav className="hidden items-center gap-1 md:flex" aria-label="주요 메뉴">
-          {NAV.map((item) => (
+        <nav className="hidden items-center gap-1 md:flex" aria-label={t.menu}>
+          {nav.map((item) => (
             <a
               key={item.href}
               href={item.href}
@@ -47,19 +50,75 @@ export default function SiteHeader() {
             </a>
           ))}
           <Link
-            href="/privacy"
+            href={localePath(locale, "/privacy")}
             className="rounded-lg px-3 py-2 text-sm font-medium text-muted transition hover:bg-white/5 hover:text-paper"
           >
-            개인정보
+            {t.privacy}
           </Link>
-          <a href="#app" className="btn btn-primary ml-2 !px-4 !py-2 !text-[13px]">
-            무료로 정리하기
+
+          <span
+            className="ml-1 inline-flex overflow-hidden rounded-lg border border-white/15 text-[11.5px] font-bold"
+            role="group"
+            aria-label={t.langTitle}
+          >
+            <Link
+              href="/"
+              hrefLang="ko"
+              aria-current={locale === "ko" ? "true" : undefined}
+              className={`px-2 py-1 transition ${
+                locale === "ko"
+                  ? "bg-white/15 text-paper"
+                  : "text-muted hover:bg-white/5 hover:text-paper"
+              }`}
+            >
+              KO
+            </Link>
+            <Link
+              href="/en"
+              hrefLang="en"
+              aria-current={locale === "en" ? "true" : undefined}
+              className={`border-l border-white/15 px-2 py-1 transition ${
+                locale === "en"
+                  ? "bg-white/15 text-paper"
+                  : "text-muted hover:bg-white/5 hover:text-paper"
+              }`}
+            >
+              EN
+            </Link>
+          </span>
+
+          <a href={`${home}#app`} className="btn btn-primary ml-2 !px-4 !py-2 !text-[13px]">
+            {t.cta}
           </a>
         </nav>
 
-        <a href="#app" className="btn btn-primary !px-3.5 !py-2 !text-[13px] md:hidden">
-          정리하기
-        </a>
+        <div className="flex items-center gap-2 md:hidden">
+          <span
+            className="inline-flex overflow-hidden rounded-lg border border-white/15 text-[11px] font-bold"
+            role="group"
+            aria-label={t.langTitle}
+          >
+            <Link
+              href="/"
+              hrefLang="ko"
+              className={`px-1.5 py-1 ${locale === "ko" ? "bg-white/15 text-paper" : "text-muted"}`}
+            >
+              KO
+            </Link>
+            <Link
+              href="/en"
+              hrefLang="en"
+              className={`border-l border-white/15 px-1.5 py-1 ${
+                locale === "en" ? "bg-white/15 text-paper" : "text-muted"
+              }`}
+            >
+              EN
+            </Link>
+          </span>
+          <a href={`${home}#app`} className="btn btn-primary !px-3 !py-2 !text-[13px]">
+            {t.ctaShort}
+          </a>
+        </div>
       </div>
     </header>
   );

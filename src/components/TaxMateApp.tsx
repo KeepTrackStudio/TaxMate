@@ -4,16 +4,19 @@ import { useCallback, useMemo, useRef, useState } from "react";
 
 import LedgerTable from "@/components/LedgerTable";
 import SummaryPanel from "@/components/SummaryPanel";
+import SummaryPanelEn from "@/components/SummaryPanelEn";
 import { effectiveStatus } from "@/lib/classify";
+import { copy, fill } from "@/lib/copy";
 import {
   buildWorkbook,
   ledgerToCsv,
   safeFileName,
   workbookToArrayBuffer,
 } from "@/lib/export-ledger";
+import type { Locale } from "@/lib/locale";
 import { analyzeFile, mergeAnalyses, reanalyze, type FileAnalysis } from "@/lib/pipeline";
 import { readFileTables } from "@/lib/read-file";
-import { SAMPLE_FILES } from "@/lib/sample";
+import { sampleFiles } from "@/lib/sample-en";
 import { numberKR, won } from "@/lib/site";
 import { periodFromRows, summarize } from "@/lib/summary";
 import type { DeductStatus, LedgerRow, TradeSide } from "@/lib/types";
@@ -34,7 +37,9 @@ function download(blob: Blob, fileName: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-export default function TaxMateApp() {
+export default function TaxMateApp({ locale = "ko" }: { locale?: Locale }) {
+  const t = copy(locale).app;
+  const number = (value: number) => (locale === "en" ? value.toLocaleString("en-US", { maximumFractionDigits: 2 }) : numberKR(value));
   const [analyses, setAnalyses] = useState<FileAnalysis[]>([]);
   const [overrides, setOverrides] = useState<Record<string, DeductStatus>>({});
   const [busy, setBusy] = useState(false);
@@ -46,7 +51,7 @@ export default function TaxMateApp() {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const merged = useMemo(() => mergeAnalyses(analyses), [analyses]);
+  const merged = useMemo(() => mergeAnalyses(analyses, locale), [analyses, locale]);
 
   const rows = useMemo(
     () => merged.map((row) => (overrides[row.id] ? { ...row, override: overrides[row.id] } : row)),
@@ -54,9 +59,9 @@ export default function TaxMateApp() {
   );
 
   const summary = useMemo(() => summarize(rows), [rows]);
-  const period = useMemo(() => periodFromRows(rows), [rows]);
+  const period = useMemo(() => periodFromRows(rows, locale), [rows, locale]);
   const duplicateCount = useMemo(
-    () => merged.filter((row) => row.auto.warning?.includes("중복")).length,
+    () => merged.filter((row) => /중복|duplicate/i.test(row.auto.warning ?? "")).length,
     [merged],
   );
 
@@ -94,43 +99,49 @@ export default function TaxMateApp() {
 
   const shown = filtered.slice(0, limit);
 
-  const handleFiles = useCallback(async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    setBusy(true);
-    setNotice(null);
-    const added: FileAnalysis[] = [];
-    const problems: string[] = [];
+  const handleFiles = useCallback(
+    async (fileList: FileList | null) => {
+      if (!fileList || fileList.length === 0) return;
+      setBusy(true);
+      setNotice(null);
+      const added: FileAnalysis[] = [];
+      const problems: string[] = [];
 
-    for (const file of Array.from(fileList)) {
-      try {
-        const tables = await readFileTables(file);
-        if (tables.length === 0) {
-          problems.push(`${file.name}: 표를 읽지 못했습니다.`);
-          continue;
+      for (const file of Array.from(fileList)) {
+        try {
+          const tables = await readFileTables(file);
+          if (tables.length === 0) {
+            problems.push(`${file.name}: ${t.fileReadFail}`);
+            continue;
+          }
+          const analysis = analyzeFile(file.name, tables, undefined, locale);
+          if (analysis.rows.length === 0) {
+            problems.push(`${file.name}: ${t.rowsNotFound}`);
+            continue;
+          }
+          added.push(analysis);
+        } catch {
+          problems.push(`${file.name}: ${t.fileOpenFail}`);
         }
-        const analysis = analyzeFile(file.name, tables);
-        if (analysis.rows.length === 0) {
-          problems.push(`${file.name}: 거래 줄을 찾지 못했습니다. 머리글(열 이름)을 확인해 주세요.`);
-          continue;
-        }
-        added.push(analysis);
-      } catch {
-        problems.push(`${file.name}: 파일을 열지 못했습니다. 엑셀(.xlsx)이나 CSV로 저장해 다시 시도해 주세요.`);
       }
-    }
 
-    if (added.length > 0) {
-      setAnalyses((prev) => [...prev.filter((item) => !added.some((next) => next.fileName === item.fileName)), ...added]);
-      setTab("all");
-      setLimit(PAGE_SIZE);
-    }
-    if (problems.length > 0) setNotice(problems.join(" "));
-    setBusy(false);
-  }, []);
+      if (added.length > 0) {
+        setAnalyses((prev) => [
+          ...prev.filter((item) => !added.some((next) => next.fileName === item.fileName)),
+          ...added,
+        ]);
+        setTab("all");
+        setLimit(PAGE_SIZE);
+      }
+      if (problems.length > 0) setNotice(problems.join(" "));
+      setBusy(false);
+    },
+    [locale, t.fileOpenFail, t.fileReadFail, t.rowsNotFound],
+  );
 
   const loadSample = useCallback(() => {
-    const analysesFromSample = SAMPLE_FILES.map((sample) =>
-      analyzeFile(sample.fileName, [{ name: sample.sheet, rows: sample.rows }], sample.side),
+    const analysesFromSample = sampleFiles(locale).map((sample) =>
+      analyzeFile(sample.fileName, [{ name: sample.sheet, rows: sample.rows }], sample.side, locale),
     );
     setAnalyses(analysesFromSample);
     setOverrides({});
@@ -139,19 +150,31 @@ export default function TaxMateApp() {
     setSortKey("default");
     setLimit(PAGE_SIZE);
     setNotice(null);
-  }, []);
+  }, [locale]);
 
   const removeFile = useCallback((fileName: string) => {
     setAnalyses((prev) => prev.filter((item) => item.fileName !== fileName));
   }, []);
 
-  const changeSide = useCallback((fileName: string, side: TradeSide) => {
-    setAnalyses((prev) => prev.map((item) => (item.fileName === fileName ? reanalyze(item, { side }) : item)));
-  }, []);
+  const changeSide = useCallback(
+    (fileName: string, side: TradeSide) => {
+      setAnalyses((prev) =>
+        prev.map((item) => (item.fileName === fileName ? reanalyze(item, { side }, locale) : item)),
+      );
+    },
+    [locale],
+  );
 
-  const changeSheet = useCallback((fileName: string, sheetIndex: number) => {
-    setAnalyses((prev) => prev.map((item) => (item.fileName === fileName ? reanalyze(item, { sheetIndex }) : item)));
-  }, []);
+  const changeSheet = useCallback(
+    (fileName: string, sheetIndex: number) => {
+      setAnalyses((prev) =>
+        prev.map((item) =>
+          item.fileName === fileName ? reanalyze(item, { sheetIndex }, locale) : item,
+        ),
+      );
+    },
+    [locale],
+  );
 
   const toggleRow = useCallback((id: string, status: DeductStatus) => {
     setOverrides((prev) => ({ ...prev, [id]: status }));
@@ -199,22 +222,24 @@ export default function TaxMateApp() {
     [rows],
   );
 
+  const bookName = locale === "en" ? "TaxMate-ledger" : "TaxMate-매입매출장";
+
   const exportXlsx = useCallback(() => {
-    const book = buildWorkbook(exportRows, summary, { period, generatedAt: new Date() });
+    const book = buildWorkbook(exportRows, summary, { period, generatedAt: new Date(), locale });
     const buffer = workbookToArrayBuffer(book);
     download(
       new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }),
-      safeFileName(`TaxMate-매입매출장-${period.label}`, "xlsx"),
+      safeFileName(`${bookName}-${period.label}`, "xlsx"),
     );
-  }, [exportRows, summary, period]);
+  }, [exportRows, summary, period, locale, bookName]);
 
   const exportCsv = useCallback(() => {
-    const csv = ledgerToCsv(exportRows);
+    const csv = ledgerToCsv(exportRows, locale);
     download(
       new Blob([csv], { type: "text/csv;charset=utf-8" }),
-      safeFileName(`TaxMate-매입매출장-${period.label}`, "csv"),
+      safeFileName(`${bookName}-${period.label}`, "csv"),
     );
-  }, [exportRows, period]);
+  }, [exportRows, period, locale, bookName]);
 
   const hasRows = rows.length > 0;
 
@@ -249,13 +274,9 @@ export default function TaxMateApp() {
               <span className="flex h-14 w-14 items-center justify-center rounded-2xl border border-brand-gold/25 bg-brand-gold/10 text-brand-gold">
                 <UploadIcon />
               </span>
-              <p className="mt-4 text-[15px] font-semibold text-paper">
-                홈택스 엑셀·CSV를 여기에 끌어다 놓으세요
-              </p>
-              <p className="mt-1 text-[12.5px] text-muted">
-                .xlsx · .xls · .csv · 여러 파일 한 번에 · 서버 업로드 없음
-              </p>
-              <span className="btn btn-primary mt-5 !px-5">파일 선택</span>
+              <p className="mt-4 text-[15px] font-semibold text-paper">{t.dropTitle}</p>
+              <p className="mt-1 text-[12.5px] text-muted">{t.dropHint}</p>
+              <span className="btn btn-primary mt-5 !px-5">{t.choose}</span>
               <input
                 ref={inputRef}
                 type="file"
@@ -270,29 +291,39 @@ export default function TaxMateApp() {
             </div>
 
             <div className="mt-4 flex flex-col items-center justify-between gap-3 sm:flex-row">
-              <p className="text-center text-[12px] text-muted-soft sm:text-left">
-                파일이 없어도 괜찮아요. 실제와 같은 샘플로 먼저 확인해 보세요.
-              </p>
+              <p className="text-center text-[12px] text-muted-soft sm:text-left">{t.sampleHint}</p>
               <button type="button" onClick={loadSample} className="btn btn-secondary !px-4 !py-2 !text-[13px]">
-                <SparkIcon /> 샘플 데이터로 30초 체험
+                <SparkIcon /> {t.loadSample}
               </button>
             </div>
 
-            {busy ? <p className="mt-4 text-center text-[12.5px] text-brand-gold-soft">파일을 읽는 중…</p> : null}
-            {notice ? <p className="mt-4 rounded-lg border border-brand-rose/30 bg-brand-rose/8 px-3 py-2 text-[12.5px] text-brand-rose">{notice}</p> : null}
+            {busy ? (
+              <p className="mt-4 text-center text-[12.5px] text-brand-gold-soft">{t.reading}</p>
+            ) : null}
+            {notice ? (
+              <p className="mt-4 rounded-lg border border-brand-rose/30 bg-brand-rose/8 px-3 py-2 text-[12.5px] text-brand-rose">
+                {notice}
+              </p>
+            ) : null}
           </div>
         ) : (
           <div className="p-4 sm:p-6">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="eyebrow">정리 결과</span>
+              <span className="eyebrow">{t.resultTitle}</span>
               <span className="pill">{period.label}</span>
-              <span className="pill">파일 {analyses.length}개 · 거래 {numberKR(rows.length)}건</span>
+              <span className="pill">
+                {fill(t.filesRows, { files: analyses.length, rows: number(rows.length) })}
+              </span>
               <div className="ml-auto flex flex-wrap items-center gap-2">
-                <button type="button" className="btn btn-ghost !px-2.5 !py-1.5 !text-[12px]" onClick={() => inputRef.current?.click()}>
-                  + 파일 추가
+                <button
+                  type="button"
+                  className="btn btn-ghost !px-2.5 !py-1.5 !text-[12px]"
+                  onClick={() => inputRef.current?.click()}
+                >
+                  {t.addFile}
                 </button>
                 <button type="button" className="btn btn-ghost !px-2.5 !py-1.5 !text-[12px]" onClick={reset}>
-                  처음부터
+                  {t.reset}
                 </button>
                 <input
                   ref={inputRef}
@@ -317,7 +348,7 @@ export default function TaxMateApp() {
                   <span className="max-w-[13rem] truncate font-medium text-paper" title={analysis.fileName}>
                     {analysis.fileName}
                   </span>
-                  <span className="tabular-nums">{numberKR(analysis.rows.length)}건</span>
+                  <span className="tabular-nums">{number(analysis.rows.length)}</span>
 
                   <span className="inline-flex overflow-hidden rounded-md border border-white/12">
                     {(["purchase", "sales"] as TradeSide[]).map((side) => (
@@ -326,10 +357,12 @@ export default function TaxMateApp() {
                         type="button"
                         onClick={() => changeSide(analysis.fileName, side)}
                         className={`px-1.5 py-0.5 text-[10.5px] font-semibold transition ${
-                          analysis.side === side ? "bg-brand-gold/20 text-brand-gold-soft" : "text-muted hover:bg-white/5"
+                          analysis.side === side
+                            ? "bg-brand-gold/20 text-brand-gold-soft"
+                            : "text-muted hover:bg-white/5"
                         }`}
                       >
-                        {side === "purchase" ? "매입" : "매출"}
+                        {side === "purchase" ? t.sidePurchase : t.sideSales}
                       </button>
                     ))}
                   </span>
@@ -339,7 +372,7 @@ export default function TaxMateApp() {
                       className="rounded-md border border-white/12 bg-ink-900 px-1 py-0.5 text-[10.5px] text-muted"
                       value={analysis.sheetIndex}
                       onChange={(event) => changeSheet(analysis.fileName, Number(event.target.value))}
-                      aria-label={`${analysis.fileName} 시트 선택`}
+                      aria-label={`${analysis.fileName} ${t.sheetSelect}`}
                     >
                       {analysis.sheets.map((sheet, index) => (
                         <option key={sheet.name} value={index}>
@@ -353,8 +386,8 @@ export default function TaxMateApp() {
                     type="button"
                     onClick={() => removeFile(analysis.fileName)}
                     className="rounded px-1 text-muted-soft transition hover:text-brand-rose"
-                    aria-label={`${analysis.fileName} 빼기`}
-                    title="이 파일 빼기"
+                    aria-label={`${analysis.fileName} — ${t.removeFileTitle}`}
+                    title={t.removeFileTitle}
                   >
                     ×
                   </button>
@@ -363,25 +396,33 @@ export default function TaxMateApp() {
             </ul>
 
             <div className="mt-4">
-              <SummaryPanel
-                summary={summary}
-                period={period}
-                rowCount={rows.length}
-                duplicateCount={duplicateCount}
-                onApplyReview={applyReview}
-              />
+              {locale === "en" ? (
+                <SummaryPanelEn
+                  summary={summary}
+                  period={period}
+                  rowCount={rows.length}
+                  duplicateCount={duplicateCount}
+                  onApplyReview={applyReview}
+                />
+              ) : (
+                <SummaryPanel
+                  summary={summary}
+                  period={period}
+                  rowCount={rows.length}
+                  duplicateCount={duplicateCount}
+                  onApplyReview={applyReview}
+                />
+              )}
             </div>
 
             <div className="mt-5 flex flex-wrap items-center gap-2">
               <button type="button" onClick={exportXlsx} className="btn btn-primary !px-4 !py-2 !text-[13px]">
-                <SheetIcon /> 세무사 제출용 .xlsx
+                <SheetIcon /> {t.exportXlsx}
               </button>
               <button type="button" onClick={exportCsv} className="btn btn-secondary !px-4 !py-2 !text-[13px]">
-                <SheetIcon /> 장부 정리용 .csv
+                <SheetIcon /> {t.exportCsv}
               </button>
-              <span className="text-[11.5px] text-muted-soft">
-                엑셀은 요약·매입매출장·불공제 시트 3장, CSV는 UTF-8 BOM
-              </span>
+              <span className="text-[11.5px] text-muted-soft">{t.exportHint}</span>
             </div>
 
             {notice ? (
@@ -394,11 +435,11 @@ export default function TaxMateApp() {
               <div className="flex flex-wrap gap-1">
                 {(
                   [
-                    ["all", "전체", counts.all],
-                    ["purchase", "매입", counts.purchase],
-                    ["sales", "매출", counts.sales],
-                    ["off", "불공제", counts.off],
-                    ["review", "검토 필요", counts.review],
+                    ["all", t.tabAll, counts.all],
+                    ["purchase", t.tabPurchase, counts.purchase],
+                    ["sales", t.tabSales, counts.sales],
+                    ["off", t.tabOff, counts.off],
+                    ["review", t.tabReview, counts.review],
                   ] as [Tab, string, number][]
                 ).map(([key, label, count]) => (
                   <button
@@ -426,25 +467,25 @@ export default function TaxMateApp() {
                   type="search"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
-                  placeholder="상호·품목·사업자번호 검색"
+                  placeholder={t.searchPlaceholder}
                   className="field !w-full !py-1.5 !text-[12px] sm:!w-[13.5rem]"
-                  aria-label="거래 검색"
+                  aria-label={t.searchLabel}
                 />
                 <select
                   value={sortKey}
                   onChange={(event) => setSortKey(event.target.value as SortKey)}
                   className="field !w-auto !py-1.5 !text-[12px]"
-                  aria-label="정렬"
+                  aria-label={t.sortLabel}
                 >
-                  <option value="default">입력 순서</option>
-                  <option value="date">일자순</option>
-                  <option value="amount">금액 큰 순</option>
+                  <option value="default">{t.sortDefault}</option>
+                  <option value="date">{t.sortDate}</option>
+                  <option value="amount">{t.sortAmount}</option>
                 </select>
               </div>
             </div>
 
             <div className="mt-3">
-              <LedgerTable rows={shown} onToggle={toggleRow} onReset={resetRow} />
+              <LedgerTable rows={shown} locale={locale} onToggle={toggleRow} onReset={resetRow} />
             </div>
 
             {filtered.length > shown.length ? (
@@ -454,31 +495,68 @@ export default function TaxMateApp() {
                   className="btn btn-secondary !px-4 !py-2 !text-[12.5px]"
                   onClick={() => setLimit((value) => value + PAGE_SIZE)}
                 >
-                  {numberKR(filtered.length - shown.length)}건 더 보기
+                  {fill(t.more, { n: number(filtered.length - shown.length) })}
                 </button>
               </div>
             ) : null}
 
-            <p className="mt-4 text-[11.5px] leading-relaxed text-muted-soft">
-              판정은 부가세법의 기본 원칙을 따른 자동 분류이고, 표에서 바로 바꿀 수 있습니다. 실제 신고 전에는
-              세무대리인과 한 번 더 확인하세요. 합계는 공제로 표시된 건만 매입세액으로 빼고 계산합니다.
-            </p>
+            <p className="mt-4 text-[11.5px] leading-relaxed text-muted-soft">{t.footnote}</p>
           </div>
         )}
       </div>
 
       {!hasRows ? (
         <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[11.5px] text-muted-soft">
-          <span>샘플 내려받기:</span>
-          <a className="underline decoration-white/20 underline-offset-2 hover:text-paper" href="/samples/sample-purchase-invoices.xlsx" download>
-            매입 세금계산서.xlsx
-          </a>
-          <a className="underline decoration-white/20 underline-offset-2 hover:text-paper" href="/samples/sample-purchase-card.xlsx" download>
-            사업용 카드.xlsx
-          </a>
-          <a className="underline decoration-white/20 underline-offset-2 hover:text-paper" href="/samples/sample-sales-invoices.csv" download>
-            매출 세금계산서.csv
-          </a>
+          <span>{t.sampleDownloads}</span>
+          {locale === "en" ? (
+            <>
+              <a
+                className="underline decoration-white/20 underline-offset-2 hover:text-paper"
+                href="/samples/en-sample-expenses.xlsx"
+                download
+              >
+                expenses.xlsx
+              </a>
+              <a
+                className="underline decoration-white/20 underline-offset-2 hover:text-paper"
+                href="/samples/en-sample-card-statement.csv"
+                download
+              >
+                card-statement.csv
+              </a>
+              <a
+                className="underline decoration-white/20 underline-offset-2 hover:text-paper"
+                href="/samples/en-sample-income.csv"
+                download
+              >
+                income.csv
+              </a>
+            </>
+          ) : (
+            <>
+              <a
+                className="underline decoration-white/20 underline-offset-2 hover:text-paper"
+                href="/samples/sample-purchase-invoices.xlsx"
+                download
+              >
+                매입 세금계산서.xlsx
+              </a>
+              <a
+                className="underline decoration-white/20 underline-offset-2 hover:text-paper"
+                href="/samples/sample-purchase-card.xlsx"
+                download
+              >
+                사업용 카드.xlsx
+              </a>
+              <a
+                className="underline decoration-white/20 underline-offset-2 hover:text-paper"
+                href="/samples/sample-sales-invoices.csv"
+                download
+              >
+                매출 세금계산서.csv
+              </a>
+            </>
+          )}
         </div>
       ) : null}
     </div>

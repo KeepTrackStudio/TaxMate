@@ -8,11 +8,12 @@ import * as XLSX from "xlsx";
 
 import { quoteCsvCell } from "../src/lib/export-ledger";
 import { SAMPLE_FILES } from "../src/lib/sample";
+import { SAMPLE_FILES_EN } from "../src/lib/sample-en";
 
 const outDir = join(process.cwd(), "public", "samples");
 mkdirSync(outDir, { recursive: true });
 
-for (const sample of SAMPLE_FILES) {
+for (const sample of [...SAMPLE_FILES, ...SAMPLE_FILES_EN]) {
   const path = join(outDir, sample.fileName);
 
   if (sample.mode === "csv") {

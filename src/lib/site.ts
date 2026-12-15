@@ -15,6 +15,15 @@ export const SITE = {
 /** 애드센스 클라이언트 ID 가 설정되어 있을 때만 광고 스크립트와 광고 영역을 그린다. */
 export const hasAdsense = SITE.adsenseClient.length > 0;
 
+/** 금액 표시: 한국어는 "12,300원", 영어는 통화 단위 없이 숫자만 (소수 2자리까지) */
+export function amount(value: number, locale: "ko" | "en" = "ko"): string {
+  if (locale === "ko") return won(value);
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
 /** 금액 표시 (원) */
 export function won(value: number): string {
   return `${Math.round(value).toLocaleString("ko-KR")}원`;

@@ -6,26 +6,28 @@ import SiteFooter from "@/components/SiteFooter";
 import SiteHeader from "@/components/SiteHeader";
 import { SITE, hasAdsense } from "@/lib/site";
 
-import "./globals.css";
+import "../globals.css";
+
+const TITLE = "TaxMate — Spreadsheet expense & tax deductible sorter";
+const DESCRIPTION =
+  "Upload an expense CSV or Excel sheet and TaxMate sorts every line into deductible, non-deductible or needs-review, then shows a summary you can hand to your accountant. .xlsx and .csv export. Files never leave your browser.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE.url),
   title: {
-    default: SITE.title,
+    default: TITLE,
     template: `%s | ${SITE.name}`,
   },
-  description: SITE.description,
+  description: DESCRIPTION,
   keywords: [
-    "홈택스 엑셀",
-    "부가세 정리",
-    "매입매출장",
-    "전자세금계산서 정리",
-    "부가세 신고 준비",
-    "매입세액 공제",
-    "불공제",
-    "예상 부가세 계산",
-    "사업용 신용카드 정리",
-    "현금영수증 정리",
+    "expense spreadsheet",
+    "tax deductible sorter",
+    "freelancer expense tracker",
+    "deductible expenses",
+    "bookkeeping CSV",
+    "accountant export",
+    "self employed tax prep",
+    "expense categoriser",
     "TaxMate",
     "KeepTrackStudio",
   ],
@@ -34,20 +36,24 @@ export const metadata: Metadata = {
   publisher: SITE.studio,
   applicationName: SITE.name,
   category: "finance",
-  alternates: { canonical: "/" },
+  alternates: {
+    canonical: "/en",
+    languages: { ko: "/", en: "/en", "x-default": "/" },
+  },
   openGraph: {
     type: "website",
-    locale: "ko_KR",
-    url: SITE.url,
+    locale: "en_US",
+    alternateLocale: ["ko_KR"],
+    url: `${SITE.url}/en`,
     siteName: SITE.name,
-    title: SITE.title,
-    description: SITE.description,
-    images: [{ url: "/og.png", width: 1200, height: 630, alt: "TaxMate — 홈택스 매입매출·부가세 정리기" }],
+    title: TITLE,
+    description: DESCRIPTION,
+    images: [{ url: "/og.png", width: 1200, height: 630, alt: "TaxMate expense and deductible sorter" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: SITE.title,
-    description: SITE.description,
+    title: TITLE,
+    description: DESCRIPTION,
     images: ["/og.png"],
   },
   robots: {
@@ -65,9 +71,9 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function EnLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ko" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning>
       <head>
         <link rel="preconnect" href="https://cdn.jsdelivr.net" crossOrigin="anonymous" />
         <link
@@ -81,11 +87,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           href="#app"
           className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-brand-gold focus:px-4 focus:py-2 focus:text-ink-900"
         >
-          정리기로 바로 가기
+          Skip to the sorter
         </a>
-        <SiteHeader />
+        <SiteHeader locale="en" />
         <main>{children}</main>
-        <SiteFooter />
+        <SiteFooter locale="en" />
 
         {hasAdsense ? (
           <Script
