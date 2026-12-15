@@ -14,7 +14,15 @@ declare global {
  * 애드센스 광고 영역.
  * NEXT_PUBLIC_ADSENSE_CLIENT 가 없으면 아무것도 그리지 않는다 (심사 전 빈 박스 방지).
  */
-export default function AdSlot({ slot, className = "" }: { slot?: string; className?: string }) {
+export default function AdSlot({
+  slot,
+  className = "",
+  locale = "ko",
+}: {
+  slot?: string;
+  className?: string;
+  locale?: "ko" | "en";
+}) {
   useEffect(() => {
     if (!hasAdsense) return;
     try {
@@ -27,12 +35,14 @@ export default function AdSlot({ slot, className = "" }: { slot?: string; classN
 
   if (!hasAdsense) return null;
 
+  const label = locale === "en" ? "Advertisement" : "광고";
+
   return (
     <aside
       className={`my-10 overflow-hidden rounded-xl border border-white/8 bg-ink-850/60 ${className}`}
-      aria-label="광고"
+      aria-label={label}
     >
-      <div className="px-3 pt-2 text-[10px] uppercase tracking-[0.14em] text-muted-soft">광고</div>
+      <div className="px-3 pt-2 text-[10px] uppercase tracking-[0.14em] text-muted-soft">{label}</div>
       <ins
         className="adsbygoogle"
         style={{ display: "block" }}

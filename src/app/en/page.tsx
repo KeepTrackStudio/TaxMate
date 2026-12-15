@@ -142,7 +142,7 @@ export default function EnHomePage() {
       </section>
 
       <div className="shell">
-        <AdSlot slot="home-hero" />
+        <AdSlot slot="home-hero" locale="en" />
       </div>
 
       {/* 사용법 */}
@@ -376,7 +376,7 @@ export default function EnHomePage() {
       </section>
 
       <div className="shell">
-        <AdSlot slot="home-mid" />
+        <AdSlot slot="home-mid" locale="en" />
       </div>
 
       {/* FAQ */}
