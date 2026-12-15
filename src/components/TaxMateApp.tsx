@@ -421,13 +421,13 @@ export default function TaxMateApp() {
                 ))}
               </div>
 
-              <div className="ml-auto flex flex-wrap items-center gap-2">
+              <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
                 <input
                   type="search"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="상호·품목·사업자번호 검색"
-                  className="field !w-[13.5rem] !py-1.5 !text-[12px]"
+                  className="field !w-full !py-1.5 !text-[12px] sm:!w-[13.5rem]"
                   aria-label="거래 검색"
                 />
                 <select
