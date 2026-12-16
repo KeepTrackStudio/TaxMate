@@ -5,6 +5,8 @@ import { copy } from "@/lib/copy";
 import { localePath, type Locale } from "@/lib/locale";
 import { SITE } from "@/lib/site";
 
+const COFFEE_URL = "https://buymeacoffee.com/keeptrackstudio";
+
 export default function SiteFooter({ locale = "ko" }: { locale?: Locale }) {
   const t = copy(locale).footer;
   const home = localePath(locale, "/");
@@ -30,6 +32,17 @@ export default function SiteFooter({ locale = "ko" }: { locale?: Locale }) {
             <LockIcon />
             {t.noUpload}
           </p>
+          <div>
+            <a
+              href={COFFEE_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-amber-300/25 bg-amber-300/10 px-3.5 py-1.5 text-[12.5px] font-semibold text-amber-200 transition hover:border-amber-300/50 hover:bg-amber-300/15 hover:text-amber-100"
+            >
+              {t.coffee} <span aria-hidden="true">↗</span>
+              <span className="sr-only">{t.coffeeSr}</span>
+            </a>
+          </div>
         </div>
 
         <div>

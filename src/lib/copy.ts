@@ -32,6 +32,8 @@ const ko = {
     privacy: "개인정보처리방침",
     terms: "이용약관",
     operator: "제작·운영",
+    coffee: "☕ 커피 한 잔 후원하기",
+    coffeeSr: "(새 창)",
     disclaimer:
       "TaxMate 가 계산한 금액은 입력한 장부를 바탕으로 한 참고 값입니다. 실제 신고 세액은 세무대리인과 상담해 확인하세요. TaxMate 는 세무 당국과 제휴 관계가 없는 민간 도구입니다.",
   },
@@ -164,6 +166,8 @@ const en: typeof ko = {
     privacy: "Privacy",
     terms: "Terms",
     operator: "Built by",
+    coffee: "☕ Buy Me a Coffee",
+    coffeeSr: "(opens in a new tab)",
     disclaimer:
       "Amounts shown by TaxMate are an estimate based on the ledger you entered. Confirm the real figures with your accountant or tax authority. TaxMate is an independent tool and is not affiliated with any tax authority.",
   },
