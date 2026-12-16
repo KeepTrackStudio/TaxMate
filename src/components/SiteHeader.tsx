@@ -39,6 +39,17 @@ export default function SiteHeader({ locale = "ko" }: { locale?: Locale }) {
           </a>
         </div>
 
+        <a
+          href="https://buymeacoffee.com/keeptrackstudio"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-300 px-3 py-2 text-[12.5px] font-bold text-amber-950 shadow-[0_6px_20px_rgba(252,211,77,0.3)] transition hover:bg-amber-200 sm:px-4 sm:text-[13px] md:ml-0"
+        >
+          <span className="hidden sm:inline">{t.coffee}</span>
+          <span className="sm:hidden">{t.coffeeShort}</span>
+          <span className="sr-only">{t.coffeeSr}</span>
+        </a>
+
         <nav className="hidden items-center gap-1 md:flex" aria-label={t.menu}>
           {nav.map((item) => (
             <a

@@ -44,6 +44,18 @@ export default function SiteFooter({ locale = "ko" }: { locale?: Locale }) {
             </li>
           ))}
         </ul>
+        <div className="mt-4 flex flex-col gap-3 rounded-xl border border-amber-300/30 bg-amber-300/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-[13.5px] leading-relaxed text-amber-100/90">{t.coffeeNote}</p>
+          <a
+            href={COFFEE_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-amber-300 px-5 py-2.5 text-[14px] font-bold text-amber-950 shadow-[0_8px_24px_rgba(252,211,77,0.25)] transition hover:bg-amber-200"
+          >
+            {t.coffee} <span aria-hidden="true">↗</span>
+            <span className="sr-only">{t.coffeeSr}</span>
+          </a>
+        </div>
       </div>
 
       <div className="shell grid gap-10 py-14 md:grid-cols-[1.5fr_1fr_1fr]">
@@ -59,17 +71,6 @@ export default function SiteFooter({ locale = "ko" }: { locale?: Locale }) {
             <LockIcon />
             {t.noUpload}
           </p>
-          <div>
-            <a
-              href={COFFEE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mt-4 inline-flex items-center gap-1.5 rounded-full border border-amber-300/25 bg-amber-300/10 px-3.5 py-1.5 text-[12.5px] font-semibold text-amber-200 transition hover:border-amber-300/50 hover:bg-amber-300/15 hover:text-amber-100"
-            >
-              {t.coffee} <span aria-hidden="true">↗</span>
-              <span className="sr-only">{t.coffeeSr}</span>
-            </a>
-          </div>
         </div>
 
         <div>
