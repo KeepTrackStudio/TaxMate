@@ -19,6 +19,33 @@ export default function SiteFooter({ locale = "ko" }: { locale?: Locale }) {
 
   return (
     <footer className="border-t border-white/8 bg-ink-950/70">
+      <div className="shell pt-14">
+        <h2 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-soft">
+          {t.otherToolsTitle}
+        </h2>
+        <ul className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {t.otherTools.map((tool) => (
+            <li key={tool.href}>
+              <a
+                href={tool.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block h-full rounded-xl border border-white/10 bg-white/5 p-4 transition hover:border-white/25 hover:bg-white/8"
+              >
+                <span className="flex items-center gap-1 text-[13.5px] font-semibold text-paper">
+                  {tool.name}
+                  <span aria-hidden="true">↗</span>
+                  <span className="sr-only">{t.otherToolsSr}</span>
+                </span>
+                <span className="mt-1.5 block text-[12.5px] leading-relaxed text-muted">
+                  {tool.description}
+                </span>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </div>
+
       <div className="shell grid gap-10 py-14 md:grid-cols-[1.5fr_1fr_1fr]">
         <div>
           <div className="flex items-center gap-2.5">
@@ -106,11 +133,9 @@ export default function SiteFooter({ locale = "ko" }: { locale?: Locale }) {
 
       <div className="border-t border-white/6">
         <div className="shell flex flex-col gap-2 py-6 text-[12px] text-muted-soft sm:flex-row sm:items-center sm:justify-between">
-          <p>© 2026 {SITE.studio}. All rights reserved.</p>
+          <p>{`© 2026 ${SITE.studio}. All rights reserved.`}</p>
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span>
-              {t.operator} {SITE.studio}
-            </span>
+            <span>{`${t.operator} ${SITE.studio}`}</span>
             <span className="hidden sm:inline" aria-hidden="true">
               ·
             </span>

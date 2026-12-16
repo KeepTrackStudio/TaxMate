@@ -12,7 +12,7 @@ const ko = {
     privacy: "개인정보",
     cta: "무료로 정리하기",
     ctaShort: "정리하기",
-    studio: "KeepTrackStudio 제공",
+    studio: "by KeepTrackStudio",
     studioTitle: "KeepTrackStudio 공식 사이트 (새 창)",
     menu: "주요 메뉴",
     langTitle: "언어 전환",
@@ -32,6 +32,30 @@ const ko = {
     privacy: "개인정보처리방침",
     terms: "이용약관",
     operator: "제작·운영",
+    otherToolsTitle: "KeepTrackStudio의 다른 도구",
+    otherToolsSr: "(새 창)",
+    otherTools: [
+      {
+        href: "https://painpick.vercel.app/",
+        name: "PainPick KR",
+        description: "1인 개발자용 불편함 데이터·아이디어 큐레이션",
+      },
+      {
+        href: "https://seller-pass.vercel.app/",
+        name: "SellerPass",
+        description: "구매대행·위탁판매 셀러용 엑셀 변환",
+      },
+      {
+        href: "https://sheetflow-olive.vercel.app/",
+        name: "SheetFlow",
+        description: "PDF 표를 엑셀·CSV로 변환",
+      },
+      {
+        href: "https://keeptrackstudio.github.io/",
+        name: "KeepTrackStudio 공식 사이트",
+        description: "전체 제품과 스튜디오 소개",
+      },
+    ],
     coffee: "☕ 커피 한 잔 후원하기",
     coffeeSr: "(새 창)",
     disclaimer:
@@ -166,6 +190,30 @@ const en: typeof ko = {
     privacy: "Privacy",
     terms: "Terms",
     operator: "Built by",
+    otherToolsTitle: "More tools by KeepTrackStudio",
+    otherToolsSr: "(opens in a new tab)",
+    otherTools: [
+      {
+        href: "https://painpick.vercel.app/",
+        name: "PainPick KR",
+        description: "Pain-point data and product ideas for indie makers",
+      },
+      {
+        href: "https://seller-pass.vercel.app/",
+        name: "SellerPass",
+        description: "Spreadsheet conversion for marketplace sellers",
+      },
+      {
+        href: "https://sheetflow-olive.vercel.app/",
+        name: "SheetFlow",
+        description: "Convert PDF tables to Excel and CSV",
+      },
+      {
+        href: "https://keeptrackstudio.github.io/",
+        name: "KeepTrackStudio",
+        description: "All products and about the studio",
+      },
+    ],
     coffee: "☕ Buy Me a Coffee",
     coffeeSr: "(opens in a new tab)",
     disclaimer:
