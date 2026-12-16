@@ -361,16 +361,29 @@ export function normalizeBizNo(value: unknown): string {
   return String(value).replace(/\D/g, "").slice(0, 10);
 }
 
-/** 사업자등록번호 표시 형식 (123-45-67890). */
-export function formatBizNo(value: string): string {
+/**
+ * 앞자리 0이 잘린 사업자등록번호를 되살린다.
+ *
+ * 홈택스에서 내려받은 엑셀은 사업자등록번호를 숫자 칸으로 담아 두는 경우가 많다.
+ * 그러면 012-34-56789 같은 번호가 숫자로 읽히면서 앞자리 0이 사라져 9자리(123456789)가 된다.
+ * 숫자만 남겼을 때 9자리라면 앞의 0이 잘린 것으로 보고 10자리로 되돌린다.
+ */
+export function restoreLeadingZeroBizNo(value: unknown): string {
   const digits = normalizeBizNo(value);
+  if (digits.length === 9) return `0${digits}`;
+  return digits;
+}
+
+/** 사업자등록번호 표시 형식 (123-45-67890). 앞자리 0이 잘린 9자리도 되살려 적는다. */
+export function formatBizNo(value: string): string {
+  const digits = restoreLeadingZeroBizNo(value);
   if (digits.length !== 10) return digits;
   return `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`;
 }
 
-/** 사업자등록번호 검증 번호(체크섬)가 맞는지. */
+/** 사업자등록번호 검증 번호(체크섬)가 맞는지. 9자리는 앞자리 0이 잘린 것으로 보고 확인한다. */
 export function isValidBizNo(value: unknown): boolean {
-  const digits = normalizeBizNo(value);
+  const digits = restoreLeadingZeroBizNo(value);
   if (digits.length !== 10) return false;
   const numbers = digits.split("").map(Number);
   const weights = [1, 3, 7, 1, 3, 7, 1, 3, 5];
@@ -497,10 +510,12 @@ export function parseTable(rawRows: unknown[][], options: ParseTableOptions): Pa
 
     const date = parseDate(cell("date"));
     const vendor = String(cell("vendor") ?? "").trim();
+    // 영어 화면(Tax ID)은 원문을 그대로 두고, 한국 사업자번호만 숫자 10자리로 맞춘다.
+    // 엑셀에서 앞자리 0이 잘려 9자리로 읽힌 번호는 0을 되살린다.
     const bizNo =
       options.taxIdFormat === "text"
         ? String(cell("bizNo") ?? "").trim()
-        : normalizeBizNo(cell("bizNo"));
+        : restoreLeadingZeroBizNo(cell("bizNo"));
     const item = String(cell("item") ?? "").trim();
     const memo = String(cell("memo") ?? "").trim();
     const kindText = String(cell("kind") ?? "").trim();

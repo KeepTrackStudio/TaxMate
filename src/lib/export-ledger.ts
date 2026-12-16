@@ -76,9 +76,16 @@ export function exportColumns(locale: Locale = "ko"): ExportColumn[] {
   return locale === "en" ? EXPORT_COLUMNS_EN : EXPORT_COLUMNS;
 }
 
+/**
+ * 사업자등록번호 표시 형식.
+ * 9자리로 읽힌 번호(앞자리 0이 잘린 경우)도 0을 되살려 012-34-56789 로 적는다.
+ * 영어 화면의 Tax ID 처럼 숫자만으로 이루어지지 않은 값은 그대로 둔다.
+ */
 export function formatBizNoForView(bizNo: string): string {
-  if (bizNo.length !== 10) return bizNo;
-  return `${bizNo.slice(0, 3)}-${bizNo.slice(3, 5)}-${bizNo.slice(5)}`;
+  const text = String(bizNo ?? "");
+  if (!/^\d{9,10}$/.test(text)) return text;
+  const digits = text.length === 9 ? `0${text}` : text;
+  return `${digits.slice(0, 3)}-${digits.slice(3, 5)}-${digits.slice(5)}`;
 }
 
 function rowValues(
@@ -120,6 +127,29 @@ export function ledgerToAoa(rows: LedgerRow[], locale: Locale = "ko"): (string |
 
 function numberCell(value: number): XLSX.CellObject {
   return { t: "n", v: value, z: "#,##0" };
+}
+
+/**
+ * 사업자등록번호 칸을 문자열 타입(t: 's') · 텍스트 서식(z: '@')으로 박아 둔다.
+ * 이렇게 하면 엑셀에서 다시 열어도 앞자리 0이 사라지지 않고 그대로 남는다.
+ */
+function forceTextColumn(
+  sheet: XLSX.WorkSheet,
+  columns: ExportColumn[],
+  firstDataRow = 1
+): void {
+  const index = columns.findIndex((column) => column.key === "bizNo");
+  if (index < 0) return;
+  const range = XLSX.utils.decode_range(sheet["!ref"] ?? "A1");
+  for (let r = firstDataRow; r <= range.e.r; r += 1) {
+    const address = XLSX.utils.encode_cell({ r, c: index });
+    const cell = sheet[address] as XLSX.CellObject | undefined;
+    if (!cell) continue;
+    cell.t = "s";
+    cell.v = String(cell.v ?? "");
+    cell.z = "@";
+    delete (cell as { f?: string }).f;
+  }
 }
 
 /** 열 너비를 적용하고 숫자 서식을 넣는다. */
@@ -248,6 +278,7 @@ export function buildWorkbook(
 
   const ledgerSheet = XLSX.utils.aoa_to_sheet(ledgerToAoa(rows, locale));
   styleSheet(ledgerSheet, columns, 0, 1, numberFormat);
+  forceTextColumn(ledgerSheet, columns, 1);
   XLSX.utils.book_append_sheet(book, ledgerSheet, sheets.ledger);
 
   const excluded = rows.filter((row) => {
@@ -256,13 +287,16 @@ export function buildWorkbook(
   });
   const excludedSheet = XLSX.utils.aoa_to_sheet(ledgerToAoa(excluded, locale));
   styleSheet(excludedSheet, columns, 0, 1, numberFormat);
+  forceTextColumn(excludedSheet, columns, 1);
   XLSX.utils.book_append_sheet(book, excludedSheet, sheets.excluded);
 
   return book;
 }
 
 export function workbookToArrayBuffer(book: XLSX.WorkBook): ArrayBuffer {
-  return XLSX.write(book, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+  // bookSST: 문자열을 공유 문자열(t: 's')로 기록한다. 사업자등록번호처럼 앞자리 0이 든 값을
+  // 엑셀이 숫자로 바꾸지 않고 글자 그대로 보관하게 하는 가장 확실한 방법이다.
+  return XLSX.write(book, { bookType: "xlsx", type: "array", bookSST: true }) as ArrayBuffer;
 }
 
 export function quoteCsvCell(value: string | number): string {

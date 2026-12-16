@@ -41,6 +41,7 @@ import {
   parseAmount,
   parseDate,
   parseTable,
+  restoreLeadingZeroBizNo,
 } from "../src/lib/normalize";
 import { analyzeFile, guessSide, mergeAnalyses, reanalyze } from "../src/lib/pipeline";
 import { readTablesFromArrayBuffer, readTablesFromText } from "../src/lib/read-file";
@@ -175,6 +176,65 @@ check("사업자등록번호: 숫자만 남기고 검증값을 확인한다", ()
   assert.equal(isValidBizNo(""), false);
 });
 
+/* 앞자리 0이 든 사업자등록번호 (홈택스 엑셀에서 0이 날아가는 경우) */
+// 완전한 10자리 번호와, 엑셀이 숫자로 읽어 앞의 0이 사라진 9자리 모습
+const zeroBizNo = completeBizNo("012345678");
+const zeroBizNoLost = zeroBizNo.slice(1);
+
+check("사업자번호: 엑셀에서 앞자리 0이 잘린 9자리를 10자리로 되살린다", () => {
+  assert.equal(zeroBizNo.length, 10);
+  assert.equal(zeroBizNo[0], "0");
+  assert.equal(zeroBizNoLost.length, 9);
+  assert.equal(restoreLeadingZeroBizNo(zeroBizNoLost), zeroBizNo); // "123456783" (문자열)
+  assert.equal(restoreLeadingZeroBizNo(Number(zeroBizNoLost)), zeroBizNo); // 엑셀 숫자 칸
+  assert.equal(restoreLeadingZeroBizNo("012-34-56789"), "0123456789");
+  assert.equal(restoreLeadingZeroBizNo("0123456789"), "0123456789");
+  assert.equal(restoreLeadingZeroBizNo("1234567890"), "1234567890"); // 10자리는 그대로
+  assert.equal(restoreLeadingZeroBizNo(""), "");
+  assert.equal(restoreLeadingZeroBizNo(null), "");
+});
+
+check("사업자번호: 되살린 번호는 표시 형식과 검증값 검사도 통과한다", () => {
+  assert.equal(formatBizNo(zeroBizNoLost), `${zeroBizNo.slice(0, 3)}-${zeroBizNo.slice(3, 5)}-${zeroBizNo.slice(5)}`);
+  assert.equal(isValidBizNo(zeroBizNoLost), true);
+  // 0을 되살렸을 때 검증값이 틀리는 번호는 여전히 걸러낸다
+  const broken = `${zeroBizNo.slice(0, 9)}${(Number(zeroBizNo[9]) + 1) % 10}`;
+  assert.equal(isValidBizNo(broken.slice(1)), false);
+});
+
+check("표 파싱: 숫자 칸으로 읽힌 사업자번호도 10자리로 들어온다", () => {
+  const rows = [
+    ["작성일자", "상호", "사업자등록번호", "공급가액", "세액"],
+    ["2026-07-03", "(주)영번상사", zeroBizNoLost, 100000, 10000],
+    ["2026-07-04", "(주)영번상사", Number(zeroBizNoLost), 200000, 20000],
+    ["2026-07-05", "(주)영번상사", "012-34-56789", 300000, 30000],
+    ["2026-07-06", "(주)영번상사", "0123456789", 400000, 40000],
+  ];
+  const result = parseTable(rows, { source: "홈택스.xlsx" });
+  assert.equal(result.rows.length, 4);
+  assert.deepEqual(
+    result.rows.map((row) => row.bizNo),
+    [zeroBizNo, zeroBizNo, "0123456789", "0123456789"],
+  );
+  // 0을 되살린 번호는 검증값도 맞아 경고가 붙지 않는다
+  assert.equal(classify(result.rows[1]).warning?.includes("사업자등록번호") ?? false, false);
+});
+
+check("CSV 파싱: 0123456789 가 숫자로 읽혀도 0을 되살린다", () => {
+  const csv = [
+    "작성일자,상호,사업자등록번호,공급가액,세액",
+    "2026-07-03,(주)영번상사,0123456789,100000,10000",
+    "2026-07-04,(주)영번상사,012-34-56789,200000,20000",
+  ].join("\r\n");
+  const tables = readTablesFromText("홈택스.csv", csv);
+  const analysis = analyzeFile("홈택스.csv", tables, "purchase");
+  assert.equal(analysis.rows.length, 2);
+  assert.ok(
+    analysis.rows.every((row) => row.bizNo === "0123456789"),
+    analysis.rows.map((row) => row.bizNo).join(" / "),
+  );
+});
+
 /* ---------------------------------------------------------------- */
 /* 3. 샘플 파일 파싱                                                 */
 /* ---------------------------------------------------------------- */
@@ -230,6 +290,22 @@ check("카드 사용내역: 면세 건은 세액 0으로 정리된다", () => {
   assert.equal(taxi.taxKind, "exempt");
   assert.equal(taxi.tax, 0);
   assert.equal(taxi.total, 24000);
+});
+
+check("엑셀 숫자 칸으로 저장된 사업자번호도 0을 되살려 읽는다", () => {
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ["작성일자", "상호", "사업자등록번호", "공급가액", "세액"],
+    ["2026-07-03", "(주)영번상사", Number(zeroBizNoLost), 100000, 10000],
+  ]);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, "전자세금계산서");
+  const buffer = XLSX.write(book, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+  // 실제 홈택스 파일처럼 사업자번호가 숫자로 들어가 0이 떨어진 상태
+  assert.equal((sheet["C2"] as XLSX.CellObject).t, "n");
+  const tables = readTablesFromArrayBuffer("홈택스_매입.xlsx", buffer);
+  const analysis = analyzeFile("홈택스_매입.xlsx", tables, "purchase");
+  assert.equal(analysis.rows.length, 1);
+  assert.equal(analysis.rows[0].bizNo, zeroBizNo);
 });
 
 const salesCsvText = ledgerToCsvBody([]); // 자리만 채우고 아래에서 실제 CSV 를 만든다
@@ -465,6 +541,56 @@ check("사업자등록번호는 000-00-00000 형식으로 나간다", () => {
   assert.match(value, /^\d{3}-\d{2}-\d{5}$/);
 });
 
+check("xlsx 사업자등록번호 칸은 문자열(t: 's')·텍스트 서식(z: '@')으로 저장된다", () => {
+  const zeroRow: LedgerRow = { ...merged[0], bizNo: "0123456789" };
+  const book = buildWorkbook([zeroRow], summarize([zeroRow]));
+  const sheet = book.Sheets["매입매출장"];
+  const column = EXPORT_COLUMNS.findIndex((item) => item.key === "bizNo");
+  const cell = sheet[XLSX.utils.encode_cell({ r: 1, c: column })] as XLSX.CellObject;
+  assert.equal(cell.t, "s");
+  assert.equal(cell.z, "@");
+  assert.equal(cell.v, "012-34-56789");
+
+  // 저장한 파일을 다시 열어도 글자 그대로 남는다
+  const reopened = XLSX.read(new Uint8Array(workbookToArrayBuffer(book)), {
+    type: "array",
+    cellNF: true,
+  });
+  const again = reopened.Sheets["매입매출장"][XLSX.utils.encode_cell({ r: 1, c: column })] as XLSX.CellObject;
+  assert.equal(again.t, "s");
+  assert.equal(again.z, "@");
+  assert.equal(again.v, "012-34-56789");
+  const rowsBack = XLSX.utils.sheet_to_json<unknown[]>(reopened.Sheets["매입매출장"], { header: 1, raw: true });
+  assert.equal(typeof rowsBack[1][column], "string");
+  assert.equal(rowsBack[1][column], "012-34-56789");
+});
+
+check("xlsx 불공제-검토 시트의 사업자등록번호도 텍스트 서식이다", () => {
+  const zeroRow: LedgerRow = {
+    ...merged.find((row) => effectiveStatus(row) === "no")!,
+    bizNo: "0123456789",
+  };
+  const book = buildWorkbook([zeroRow], summarize([zeroRow]));
+  const sheet = book.Sheets["불공제-검토"];
+  const column = EXPORT_COLUMNS.findIndex((item) => item.key === "bizNo");
+  const cell = sheet[XLSX.utils.encode_cell({ r: 1, c: column })] as XLSX.CellObject;
+  assert.ok(cell, "불공제-검토 시트에 사업자등록번호 칸이 없습니다");
+  assert.equal(cell.t, "s");
+  assert.equal(cell.z, "@");
+  assert.equal(cell.v, "012-34-56789");
+});
+
+check("CSV 에서도 사업자등록번호 앞자리 0 이 남는다", () => {
+  const zeroRow: LedgerRow = { ...merged[0], bizNo: "0123456789" };
+  const body = ledgerToCsvBody([zeroRow]);
+  assert.ok(body.includes("012-34-56789"), body.split("\r\n")[1]);
+  assert.ok(!/,123456789,/.test(body));
+  // 내보낸 CSV 를 다시 읽어도 같은 번호
+  const again = analyzeFile("zero.csv", readTablesFromText("zero.csv", body), "purchase");
+  assert.equal(again.rows.length, 1);
+  assert.equal(again.rows[0].bizNo, "0123456789");
+});
+
 check("xlsx 를 만들고 다시 읽어 값·시트·서식을 확인한다", () => {
   const book = buildWorkbook(merged, summary, {
     generatedAt: new Date(2026, 11, 16, 10, 30),
@@ -690,6 +816,22 @@ check("제목 줄이 붙은 영문 지출 장부도 머리글을 찾는다", () 
   // Tax ID 는 원문 그대로 남기고, 한국 사업자번호 검증대상으로 보지 않는다
   assert.equal(enAnalyses[0].rows[0].bizNo, "US-84-2938104");
   assert.ok(!(enAnalyses[0].rows[0].auto.warning ?? "").includes("checksum"));
+});
+
+check("영문 화면의 Tax ID 는 앞에 0을 붙이지 않고 원문 그대로 둔다", () => {
+  const rows = [
+    ["Date", "Vendor", "Tax ID", "Net amount"],
+    ["2026-07-03", "Acme LLC", 123456789, 100],
+    ["2026-07-04", "Beta Inc", "0123456789", 200],
+  ];
+  const result = parseTable(rows, {
+    source: "en.csv",
+    taxIdFormat: "text",
+    taxRate: null,
+    amountDecimals: 2,
+  });
+  assert.equal(result.rows[0].bizNo, "123456789");
+  assert.equal(result.rows[1].bizNo, "0123456789");
 });
 
 check("세액 없는 카드 명세서는 세율을 지어내지 않는다", () => {
