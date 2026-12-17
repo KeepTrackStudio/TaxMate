@@ -17,7 +17,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import * as XLSX from "xlsx";
 
-import { classify, effectiveStatus, flagDuplicates, PURCHASE_RULES_EN } from "../src/lib/classify";
+import { classify, effectiveStatus, flagDuplicates, PURCHASE_RULES, PURCHASE_RULES_EN } from "../src/lib/classify";
 import {
   buildWorkbook,
   EXPORT_COLUMNS,
@@ -942,6 +942,167 @@ check("공개 영문 샘플 파일을 읽는다", () => {
     const analysis = analyzeFile(expectation.file, tables, undefined, "en");
     assert.equal(analysis.rows.length, expectation.count, expectation.file);
   }
+});
+
+/* ---------------------------------------------------------------- */
+/* 11. 합계 열만 있는 자료·음수 거래·여객운송                        */
+/* ---------------------------------------------------------------- */
+
+section("11. 합계 열만 있는 자료·음수 거래·여객운송");
+
+check("합계 열만 있는 과세 자료는 부가세 포함 금액에서 공급가액·세액을 역산한다", () => {
+  const rows = [
+    ["승인일자", "가맹점명", "승인금액"],
+    ["2026-07-03", "한빛상사", 110000],
+  ];
+  const result = parseTable(rows, { source: "카드승인.xlsx", defaultEvidence: "card" });
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].total, 110000);
+  assert.equal(result.rows[0].supply, 100000);
+  assert.equal(result.rows[0].tax, 10000);
+  // 합계가 공급가액 110,000 으로 부풀지 않는다
+  assert.notEqual(result.rows[0].supply, 110000);
+});
+
+check("면세·영세율 합계 열만 있는 자료는 합계를 공급가액으로 본다", () => {
+  const rows = [
+    ["승인일자", "가맹점명", "승인금액", "과세구분"],
+    ["2026-07-03", "개인택시", 24000, "면세"],
+    ["2026-07-04", "수출거래처", 88000, "영세율"],
+  ];
+  const result = parseTable(rows, { source: "카드.xlsx", defaultEvidence: "card" });
+  assert.equal(result.rows[0].supply, 24000);
+  assert.equal(result.rows[0].tax, 0);
+  assert.equal(result.rows[0].taxKind, "exempt");
+  assert.equal(result.rows[1].supply, 88000);
+  assert.equal(result.rows[1].tax, 0);
+});
+
+check("마이너스 세금계산서(공급가액 -50,000 · 세액 -5,000)가 0으로 잘리지 않는다", () => {
+  const rows = [
+    ["작성일자", "상호", "공급가액", "세액", "합계"],
+    ["2026-07-10", "(주)한빛문구", -50000, -5000, -55000],
+  ];
+  const result = parseTable(rows, { source: "수정세금계산서.xlsx" });
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].supply, -50000);
+  assert.equal(result.rows[0].tax, -5000);
+  assert.equal(result.rows[0].total, -55000);
+});
+
+check("합계 열만 있는 카드 취소(-55,000)도 음수 그대로 역산된다", () => {
+  const rows = [
+    ["승인일자", "가맹점명", "승인금액"],
+    ["2026-07-10", "한빛상사", -55000],
+  ];
+  const result = parseTable(rows, { source: "카드취소.xlsx", defaultEvidence: "card" });
+  assert.equal(result.rows[0].total, -55000);
+  assert.equal(result.rows[0].supply, -50000);
+  assert.equal(result.rows[0].tax, -5000);
+});
+
+check("세액 열만 있고 공급가액이 빈 음수 거래도 잘리지 않는다", () => {
+  const rows = [
+    ["승인일자", "가맹점명", "합계", "세액"],
+    ["2026-07-10", "한빛상사", -55000, -5000],
+  ];
+  const result = parseTable(rows, { source: "카드취소.xlsx", defaultEvidence: "card" });
+  assert.equal(result.rows[0].supply, -50000);
+  assert.equal(result.rows[0].tax, -5000);
+});
+
+check("합계·세액 없이 공급가액만 있는 음수 거래도 마이너스 세액으로 계산한다", () => {
+  const rows = [
+    ["작성일자", "상호", "공급가액"],
+    ["2026-07-10", "(주)한빛문구", -100000],
+  ];
+  const result = parseTable(rows, { source: "장부.xlsx" });
+  assert.equal(result.rows[0].supply, -100000);
+  assert.equal(result.rows[0].tax, -10000);
+  assert.equal(result.rows[0].total, -110000);
+});
+
+check("음수 매입은 0으로 잘리지 않고 합계에서 차감된다", () => {
+  const rows = [
+    ["승인일자", "가맹점명", "승인금액"],
+    ["2026-07-03", "한빛상사", 110000],
+    ["2026-07-10", "한빛상사", -55000],
+  ];
+  const analysis = analyzeFile("카드승인.xlsx", [{ name: "카드", rows }], "purchase");
+  const mergedRows = mergeAnalyses([analysis]);
+  const total = summarize(mergedRows);
+  assert.equal(total.purchaseTax, 5000);
+  assert.equal(total.deductibleTax, 5000);
+  assert.equal(total.purchaseSupply, 50000);
+  assert.equal(total.expectedTax, -5000);
+});
+
+check("영어 화면(소수 2자리)에서도 합계만 있는 과세 자료를 역산한다", () => {
+  const rows = [
+    ["Date", "Vendor", "Total"],
+    ["2026-07-03", "Acme LLC", 110.55],
+  ];
+  const result = parseTable(rows, { source: "en.csv", taxIdFormat: "text", amountDecimals: 2 });
+  assert.equal(result.rows[0].total, 110.55);
+  assert.equal(result.rows[0].supply, 100.5);
+  assert.equal(result.rows[0].tax, 10.05);
+});
+
+check("여객운송 규칙이 불공제로 들어 있다", () => {
+  const rule = PURCHASE_RULES.find((item) => item.code === "transport");
+  assert.ok(rule, "여객운송 규칙이 없습니다");
+  assert.equal(rule!.label, "여객운송");
+  assert.equal(rule!.status, "no");
+  for (const keyword of ["택시", "카카오택시", "KTX", "코레일", "고속버스"]) {
+    assert.ok(rule!.keywords.includes(keyword), keyword);
+  }
+  assert.match(rule!.reason, /여객운송/);
+  // 영문 규칙에는 넣지 않는다
+  assert.equal(PURCHASE_RULES_EN.some((item) => item.code === "transport"), false);
+});
+
+check("택시·KTX 매입은 여객운송 불공제로 분류된다", () => {
+  const taxi = classify({
+    side: "purchase",
+    taxKind: "taxable",
+    evidence: "card",
+    item: "택시비",
+    vendor: "카카오택시",
+    tax: 500,
+    supply: 5000,
+    bizNo: "",
+    date: "2026-08-01",
+  });
+  assert.equal(taxi.status, "no");
+  assert.equal(taxi.code, "transport");
+  assert.equal(taxi.label, "여객운송");
+
+  const ktx = classify({
+    side: "purchase",
+    taxKind: "taxable",
+    evidence: "card",
+    item: "KTX 서울-부산",
+    vendor: "코레일",
+    tax: 5000,
+    supply: 50000,
+    bizNo: "",
+    date: "2026-08-02",
+  });
+  assert.equal(ktx.status, "no");
+  assert.equal(ktx.code, "transport");
+});
+
+check("여객운송 불공제 매입세액은 공제에서 빠진다", () => {
+  const rows = [
+    ["작성일자", "상호", "품목", "공급가액", "세액"],
+    ["2026-08-01", "카카오택시", "택시비", 5000, 500],
+    ["2026-08-02", "코레일", "KTX 서울-부산", 50000, 5000],
+  ];
+  const analysis = analyzeFile("매입.xlsx", [{ name: "매입", rows }], "purchase");
+  const total = summarize(mergeAnalyses([analysis]));
+  assert.equal(total.purchaseTax, 5500);
+  assert.equal(total.deductibleTax, 0);
+  assert.equal(total.nonDeductibleTax, 5500);
 });
 
 /* ---------------------------------------------------------------- */

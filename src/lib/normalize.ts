@@ -544,22 +544,37 @@ export function parseTable(rawRows: unknown[][], options: ParseTableOptions): Pa
       tax = 0;
     }
 
-    if (supply === null && total !== null) {
-      supply = Math.max(0, total - (tax ?? 0));
+    // 세율 가정: 한국 자료는 10%, 영어 화면은 가정하지 않는다(null).
+    const assumedRate = options.taxRate === undefined ? 0.1 : options.taxRate;
+    const factor = 10 ** amountDecimals;
+    const roundTo = (value: number) => Math.round(value * factor) / factor;
+
+    if (supply === null && tax === null && total !== null) {
+      // 합계(승인금액) 열만 있는 자료는 합계가 부가세 포함 금액이라고 보고 공급가액·세액을 역산한다.
+      // (110,000 -> 공급가액 100,000 · 세액 10,000 / -55,000 -> -50,000 · -5,000)
+      if (taxKind === "taxable" && assumedRate !== null && assumedRate > -1) {
+        supply = roundTo(total / (1 + assumedRate));
+        tax = roundTo(total - supply);
+      } else {
+        // 면세·영세율·세율 미가정 자료는 합계가 곧 공급가액이다.
+        supply = total;
+        tax = 0;
+      }
+    } else if (supply === null && total !== null) {
+      // 세액이 함께 적혀 있으면 빼기만 한다. 취소·마이너스 거래도 그대로 둔다.
+      supply = roundTo(total - (tax ?? 0));
+    } else {
+      if (tax === null) {
+        // 세액 열이 비어 있으면 과세 거래로 보고 세율을 적용한다. 음수 거래도 그대로 계산한다.
+        tax = taxKind === "taxable" && assumedRate !== null ? roundTo((supply ?? 0) * assumedRate) : 0;
+      }
+      if (total === null) {
+        total = roundTo((supply ?? 0) + tax);
+      }
     }
-    if (total === null) {
-      total = (supply ?? 0) + (tax ?? 0);
-    }
-    if (tax === null) {
-      // 세액 열이 비어 있으면 과세 거래로 보고 세율을 적용한다.
-      // (한국 자료는 10% 를 가정, 영어 화면은 세율을 가정하지 않는다.)
-      const assumedRate = options.taxRate === undefined ? 0.1 : options.taxRate;
-      tax =
-        taxKind === "taxable" && assumedRate !== null
-          ? Math.round(Math.max(0, supply ?? 0) * assumedRate * 100) / 100
-          : 0;
-    }
-    if (supply === null) supply = Math.max(0, total - tax);
+    if (supply === null) supply = roundTo((total ?? 0) - (tax ?? 0));
+    if (tax === null) tax = 0;
+    if (total === null) total = roundTo(supply + tax);
 
     if (!date && supply === 0 && tax === 0 && !vendor) {
       skippedRows += 1;

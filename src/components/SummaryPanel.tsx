@@ -71,6 +71,10 @@ export default function SummaryPanel({
           매출세액 {won(summary.salesTax)} - 공제 매입세액 {won(summary.deductibleTax)}
           {refund ? " (환급)" : ""}
         </p>
+        <p className="mt-1 text-[11px] leading-snug text-muted-soft">
+          일반과세자 기준 계산입니다. 간이과세자이거나 상대방이 간이·면세사업자인 카드 결제는 실제 세액과 다를
+          수 있습니다.
+        </p>
 
         <div className="mt-4 space-y-2">
           <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-ink-950/60">
